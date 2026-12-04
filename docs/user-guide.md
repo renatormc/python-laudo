@@ -195,7 +195,11 @@ Para esconder uma foto de uma lista, comece o nome dela com `_` e use a função
 
 ## Tabelas prontas
 
-Monte as tabelas no Word, num arquivo `tabelas.docx` na pasta do projeto (ou em `context/`), e insira cada uma pelo **título**:
+O texto do laudo é escrito em markdown, mas markdown não é bom para tabelas: não dá para mesclar células, escolher larguras de coluna, pintar o cabeçalho, alinhar números à direita ou pôr uma foto dentro de uma célula. E muitas vezes a tabela já existe pronta: veio de uma planilha, de outro laudo ou de um relatório de ferramenta forense, e é mais fácil colar no Word e ajustar lá do que reescrever.
+
+Para esses casos, monte as tabelas direto no Word, do jeito que devem aparecer no laudo, e deixe o resto do texto no `.md`. O laudo copia cada tabela tal como está, com toda a formatação, para o ponto do texto onde você indicar. Assim você usa o Word para o que ele faz melhor (tabelas) e continua escrevendo o texto em markdown.
+
+Todas as tabelas ficam num único arquivo, `tabelas.docx`, na pasta do projeto (ou em `context/`), e cada uma é identificada pelo seu **título**:
 
 1. No `tabelas.docx`, clique com o botão direito na tabela → **Propriedades da Tabela** → aba **Texto Alt** → preencha o **Título** (por exemplo, `Valores`).
 2. No texto (`.md`), escreva `table(Valores)` **sozinho na linha**, como no `image(...)`. No modelo, use `{{p table("Valores") }}`, também sozinho no parágrafo.
