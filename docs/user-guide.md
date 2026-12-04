@@ -23,7 +23,7 @@ Tudo o que dá para fazer com o laudo, da estrutura da pasta a cada filtro dispo
 1. O laudo lê a pasta do projeto: variáveis, textos (`.md`) e fotos.
 2. Preenche um modelo do Word (`template.docx`) com esse conteúdo.
 3. Numera as fotos e as referências (`Foto 1`, `Foto 2`…).
-4. Salva o `laudo.docx`, ou o `laudo.pdf` (o PDF precisa do LibreOffice).
+4. Salva o `laudo.docx`, ou o `laudo.pdf` (o PDF precisa do LibreOffice). O nome do arquivo pode ser mudado nas [Configurações](#configurações).
 
 ## Pasta do projeto
 
@@ -32,6 +32,7 @@ meu_laudo/
 ├── template.docx        # modelo do Word (veja "Modelos")
 ├── context.txt          # variáveis: nome = valor
 ├── dados.json           # (opcional) dados estruturados
+├── tabelas.docx         # (opcional) tabelas prontas, inseridas com table(nome)
 ├── laudo.md             # o seu texto (um ou mais arquivos .md)
 ├── fotos/               # fotos; subpastas viram grupos
 │   ├── porta.jpg
@@ -50,11 +51,13 @@ Execute `laudo` dentro da pasta do projeto (ou escolha a pasta em **Selecionar�
 
 | Botão | O que faz |
 |---|---|
-| **Gerar laudo** | cria o `laudo.docx` na pasta. Marque **PDF** para criar o `laudo.pdf`. Marque **Pós-edição** para manter as marcações `${...}` sem numerar (veja [Pós-edição](#pós-edição)) |
+| **Gerar laudo** | cria o `laudo.docx` na pasta (o nome pode ser mudado nas [Configurações](#configurações)). Marque **PDF** para criar o `laudo.pdf`. Marque **Pós-edição** para manter as marcações `${...}` sem numerar (veja [Pós-edição](#pós-edição)) |
 | **Substituir referências** | numera as referências `${...}` do `laudo.docx` gerado com pós-edição e cria o `laudo-final.docx` (ou `laudo-final.pdf` com **PDF** marcado) |
 | **Legendas** | abre o editor de legendas |
 | **Variáveis** | mostra as variáveis lidas do `context.txt` |
 | **Contexto** | mostra **tudo** o que está disponível para o modelo (variáveis, textos, fotos). Útil para descobrir o nome exato de uma variável |
+
+No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado e a opção **Abrir laudo após gerar** (veja [Configurações](#configurações)).
 
 No menu **Ferramentas → Reduzir imagens…** dá para reduzir imagens grandes de uma pasta, ou dentro de um `.docx`/`.odt`.
 
@@ -162,6 +165,7 @@ Fotos grandes são inseridas como cópias reduzidas (no máximo 450 px). Os orig
 | `image(sala)` | a foto `sala` com a legenda |
 | `image_group(local, 2)` | todas as fotos do grupo `local`, 2 por linha (qualquer número de colunas funciona) |
 | `image_group(local, cols)` | número de colunas vindo de uma variável |
+| `table(Valores)` | a tabela de título `Valores` do `tabelas.docx` (veja [Tabelas prontas](#tabelas-prontas)) |
 
 Escreva esses comandos **sozinhos na linha**. Caso contrário, a geração para e mostra a linha a corrigir.
 
@@ -188,6 +192,28 @@ Para inserir uma grade de fotos diretamente no modelo:
 O `image_group` também aceita `image_width=<mm>` para forçar a largura de todas as fotos.
 
 Para esconder uma foto de uma lista, comece o nome dela com `_` e use a função `filter_dashes`: `filter_dashes(pics.all(), "refname")`.
+
+## Tabelas prontas
+
+Monte as tabelas no Word, num arquivo `tabelas.docx` na pasta do projeto (ou em `context/`), e insira cada uma pelo **título**:
+
+1. No `tabelas.docx`, clique com o botão direito na tabela → **Propriedades da Tabela** → aba **Texto Alt** → preencha o **Título** (por exemplo, `Valores`).
+2. No texto (`.md`), escreva `table(Valores)` **sozinho na linha**, como no `image(...)`. No modelo, use `{{p table("Valores") }}`, também sozinho no parágrafo.
+
+```
+Os valores apurados estão na tabela abaixo.
+
+table(Valores)
+```
+
+`tabela(...)` funciona igual a `table(...)`, nos `.md` e no modelo.
+
+A tabela é copiada com a formatação (estilo, bordas, cores, imagens dentro das células). O resto do `tabelas.docx` é ignorado, então ele pode ter textos e tabelas sem título à vontade.
+
+- Maiúsculas/minúsculas e espaços extras no título não importam: `table(valores)` também encontra `Valores`.
+- Dois títulos iguais no `tabelas.docx` param a geração com um erro.
+- A tabela é inserida com uma linha em branco antes e outra depois, para não ficar colada no texto. No modelo, `{{p table("Valores", space=False) }}` insere a tabela sem essas linhas.
+- Para numerar a tabela, ponha `${Tabela|valores}` na legenda dela (veja [Numeração automática](#numeração-automática)).
 
 ## Numeração automática
 
@@ -220,9 +246,9 @@ A geração para com um erro quando:
 
 Para editar o documento gerado antes de numerar as referências:
 
-1. Gere com **Pós-edição** marcado na janela (ou `laudo gen --pos-edit`). O `laudo.docx` sai com as marcações `${...}` intactas.
+1. Gere com **Pós-edição** marcado na janela (ou `laudo gen --pos-edit`). O `laudo.docx` (ou o nome configurado) sai com as marcações `${...}` intactas.
 2. Edite o `laudo.docx` à vontade (pode inserir, remover ou mover fotos e citações `${...}`).
-3. Clique em **Substituir referências** (ou `laudo compile`). As referências são numeradas e o resultado vai para `laudo-final.docx` (ou `laudo-final.pdf` com **PDF** marcado / `--pdf`).
+3. Clique em **Substituir referências** (ou `laudo compile`). As referências são numeradas e o resultado vai para `laudo-final.docx` (`<nome configurado>-final.docx`) (ou `laudo-final.pdf` com **PDF** marcado / `--pdf`).
 
 O `laudo.docx` editado não é alterado, então dá para corrigir e compilar de novo quantas vezes quiser. Os mesmos erros de referência (não encontrada / duplicada) são mostrados na compilação.
 
@@ -239,18 +265,19 @@ O modelo é um documento normal do Word com marcações (sintaxe do [docxtpl](ht
 | `{%p for item in lista %}` … `{%p endfor %}` | repete parágrafos para cada item |
 | `{%tr for … %}` / `{%tc for … %}` | repete linhas / colunas de tabela |
 | `{{p subdoc("nome", var=valor) }}` | insere outro `.docx` (veja abaixo) |
+| `{{p table("título") }}` | insere uma tabela do `tabelas.docx` (veja [Tabelas prontas](#tabelas-prontas)) |
 | `{{ image(caminho, width=50) }}` | insere uma imagem |
 
 ### Qual modelo é usado
 
 1. O `template.docx` da pasta do projeto; senão,
-2. o modelo indicado em `.laudo/.template`, procurado em `$LAUDOS_TEMPLATES_FOLDER/<nome>/template.docx`.
+2. o modelo indicado em `.laudo/.template`, procurado em `<pasta de modelos>/<nome>/template.docx` (a pasta de modelos é definida nas [Configurações](#configurações)).
 
 O `laudo gen --template <arquivo>` usa um arquivo específico.
 
 ### Modelos compartilhados
 
-Mantenha uma pasta com uma subpasta por modelo e aponte a variável de ambiente `LAUDOS_TEMPLATES_FOLDER` para ela:
+Mantenha uma pasta com uma subpasta por modelo e escolha-a como **Pasta de modelos** em **Configurações → Preferências…** (ou `laudo config templates_folder <pasta>`):
 
 ```
 modelos/
@@ -275,6 +302,27 @@ Para passar valores ao subdocumento: `{{p subdoc("capa", titulo=nome_exame) }}`.
 - Informe `width` (largura) **ou** `height` (altura), não os dois.
 - `max_height` / `max_width` limitam o outro lado: `image(p.reduced, 150, max_height=220)`.
 - O arquivo precisa existir. Se não existir, aparece o texto `None` no lugar.
+
+## Configurações
+
+As configurações valem para todos os projetos e ficam no arquivo `~/.config/laudo/config.json` (no Windows, `C:\Users\<você>\.config\laudo\config.json`). Edite pela janela em **Configurações → Preferências…** ou pelo terminal:
+
+| Configuração | Padrão | O que é |
+|---|---|---|
+| `templates_folder` | (vazio) | **Pasta de modelos**: pasta com uma subpasta por modelo (veja [Modelos compartilhados](#modelos-compartilhados)) |
+| `output_name` | `laudo` | **Nome do arquivo gerado**, sem extensão (`.docx` ou `.pdf` é acrescentado). `{pasta}` é trocado pelo nome da pasta do projeto |
+| `open_after_gen` | `false` | **Abrir laudo após gerar**: abre o arquivo no programa padrão do sistema (Word, LibreOffice, leitor de PDF…) depois de **Gerar laudo** ou **Substituir referências**. No terminal, `--no-open` ignora a configuração |
+
+Exemplo: com `output_name` = `laudo-{pasta}`, gerar o laudo na pasta `caso-123` cria `laudo-caso-123.docx`. Na [pós-edição](#pós-edição), o resultado de **Substituir referências** fica em `laudo-caso-123-final.docx`.
+
+```bash
+laudo config                              # mostra todas as configurações
+laudo config output_name "laudo-{pasta}"  # muda uma configuração
+laudo config templates_folder D:/modelos
+laudo config open_after_gen true          # true/false (ou sim/não)
+```
+
+Quem usava a variável de ambiente `LAUDOS_TEMPLATES_FOLDER`: ela só é lida enquanto o arquivo de configuração não existe. Depois de salvar as configurações, vale a **Pasta de modelos**.
 
 ## Filtros
 
@@ -378,6 +426,7 @@ Todos os comandos aceitam `--dir <pasta>` para trabalhar em outra pasta (padrão
 | `laudo gen --template <arquivo>` | usa outro modelo |
 | `laudo gen --debug [arquivo]` | mostra tudo o que é passado ao modelo (ou salva num arquivo) |
 | `laudo gen --pos-edit` | mantém as marcações `${...}` sem numerá-las |
+| `laudo config [chave] [valor]` | mostra ou altera as [configurações](#configurações) |
 | `laudo compile [arquivo] [--pdf] [--output <arquivo>]` | numera as referências de um laudo gerado com `--pos-edit` (padrão: `laudo.docx` → `laudo-final.docx`, ou `laudo-final.pdf` com `--pdf`) |
 | `laudo captions` | abre o editor de legendas |
 | `laudo vars` | mostra as variáveis do `context.txt` |
@@ -392,6 +441,8 @@ Todos os comandos aceitam `--dir <pasta>` para trabalhar em outra pasta (padrão
 |---|---|
 | `Imagem 'x' … não encontrada na pasta fotos/` | confira o nome em `image(x)` com os nomes dos arquivos (a mensagem lista os disponíveis) |
 | `Grupo de imagens 'x' … não encontrado` | crie `fotos/x/` com fotos, ou corrija o nome do grupo |
+| `Tabela 'x' … não encontrada` | confira o **Título** da tabela no `tabelas.docx` (Propriedades da Tabela → Texto Alt); a mensagem lista os títulos existentes |
+| `tabelas.docx não encontrado` | crie o `tabelas.docx` na pasta do projeto (ou em `context/`) |
 | `Uso inválido de image/image_group na linha …` | deixe o comando sozinho na linha, com o número de colunas no `image_group` |
 | `Referência "x" não encontrada` | o `${x}` cita uma foto ou item que não foi inserido no documento |
 | `Referência "…" … está duplicada` | o mesmo item (`${Rótulo\|nome}`) foi inserido duas vezes |

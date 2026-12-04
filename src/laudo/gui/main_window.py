@@ -28,7 +28,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..config import Config, config_path, default_compile_paths, load_config
+from ..errors import LaudoError
 from ..reduce import DEFAULT_RESOLUTION, RESOLUTION_CHOICES
+from .settings_dialog import SettingsDialog
 
 ASSETS_DIR = Path(__file__).parent / "assets"
 ICONS_DIR = ASSETS_DIR / "icons"
@@ -44,6 +47,7 @@ ICON_COLORS: dict[str, tuple[str, str]] = {
     "context": ("#c62828", "#ef5350"),   # red
     "reduce": ("#e65100", "#ffa726"),    # orange
     "folder": ("#b8860b", "#ffca28"),    # amber
+    "settings": ("#546e7a", "#b0bec5"),  # blue-grey
 }
 
 
@@ -216,6 +220,11 @@ class MainWindow(QWidget):
         self.reduce_action.setStatusTip("reduce-images — reduz imagens de uma pasta ou dentro de um .docx/.odt")
         self.reduce_action.triggered.connect(self._on_reduce)
         tools_menu.addAction(self.reduce_action)
+        settings_menu = menu_bar.addMenu("&Configurações")
+        self.settings_action = QAction(self._icon("settings"), "&Preferências…", self)
+        self.settings_action.setShortcut("Ctrl+,")
+        self.settings_action.triggered.connect(self._on_settings)
+        settings_menu.addAction(self.settings_action)
         help_menu = menu_bar.addMenu("A&juda")
         guide_action = QAction("&Guia do usuário", self)
         guide_action.setShortcut("F1")
@@ -265,7 +274,7 @@ class MainWindow(QWidget):
             self._make_button(
                 "Substituir referências",
                 "compile — numera as referências ${...} de um laudo gerado com pós-edição\n"
-                "(cria laudo-final.docx, ou laudo-final.pdf com PDF marcado)",
+                "(cria <nome>-final.docx, ou <nome>-final.pdf com PDF marcado)",
                 self._on_compile,
                 "compile",
             ),
@@ -358,6 +367,7 @@ class MainWindow(QWidget):
         self.pdf_check.setEnabled(not busy)
         self.pos_edit_check.setEnabled(not busy)
         self.reduce_action.setEnabled(not busy)
+        self.settings_action.setEnabled(not busy)
         self.folder_edit.setEnabled(not busy)
         self.status_label.setText(message)
         if busy:
@@ -367,7 +377,8 @@ class MainWindow(QWidget):
             self.spinner.stop()
             QApplication.restoreOverrideCursor()
 
-    def _run_task(self, label: str, fn: Callable[[], str]) -> None:
+    def _run_task(self, label: str, fn: Callable[[], str], after: Callable[[], None] | None = None) -> None:
+        """Run ``fn`` in the pool; ``after`` runs on the GUI thread once it succeeds."""
         if self._busy:
             return
         self._set_busy(True, f"{label}…")
@@ -375,6 +386,8 @@ class MainWindow(QWidget):
         worker.setAutoDelete(False)
         self._workers.add(worker)
         worker.signals.finished.connect(lambda result: self._on_done(label, result))
+        if after is not None:
+            worker.signals.finished.connect(lambda _r: after())
         worker.signals.failed.connect(lambda msg, tb: self._on_error(label, msg, tb))
         worker.signals.finished.connect(lambda _r: self._workers.discard(worker))
         worker.signals.failed.connect(lambda _m, _t: self._workers.discard(worker))
@@ -395,6 +408,15 @@ class MainWindow(QWidget):
         box.setDetailedText(tb)
         box.exec()
 
+    def _open_generated(self, generated: list[Path]) -> None:
+        """Open the generated file with the OS default app when enabled in the settings."""
+        try:
+            enabled = load_config().open_after_gen
+        except LaudoError:
+            return
+        if enabled and generated and generated[0].is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(generated[0])))
+
     # ------------------------------------------------------------ actions
     def _on_gen(self) -> None:
         folder = self._folder()
@@ -402,23 +424,30 @@ class MainWindow(QWidget):
             return
         pdf = self.pdf_check.isChecked()
         pos_edit = self.pos_edit_check.isChecked()
-        output = folder / ("laudo.pdf" if pdf else "laudo.docx")
+        generated: list[Path] = []
 
         def task() -> str:
             from .. import convert
+            from ..config import default_output
 
+            output = default_output(folder, pdf)
             result = convert(folder, output, pos_edit=pos_edit)
+            generated.append(result)
             if pos_edit:
                 return f"Gerado (pós-edição, referências não numeradas): {result}"
             return f"Gerado: {result}"
 
-        self._run_task("Gerar laudo", task)
+        self._run_task("Gerar laudo", task, after=lambda: self._open_generated(generated))
 
     def _on_compile(self) -> None:
         folder = self._folder()
         if folder is None:
             return
-        source = folder / "laudo.docx"
+        try:
+            source, output = default_compile_paths(folder, self.pdf_check.isChecked())
+        except LaudoError as e:
+            self._on_error("Substituir referências", str(e), traceback.format_exc())
+            return
         if not source.is_file():
             path, _ = QFileDialog.getOpenFileName(
                 self, "Selecionar laudo gerado com pós-edição", str(folder), "Documentos (*.docx)"
@@ -426,15 +455,28 @@ class MainWindow(QWidget):
             if not path:
                 return
             source = Path(path)
-        output = folder / ("laudo-final.pdf" if self.pdf_check.isChecked() else "laudo-final.docx")
+        generated: list[Path] = []
 
         def task() -> str:
             from ..core import compile_laudo
 
             result = compile_laudo(source, output)
+            generated.append(result)
             return f"Referências substituídas: {source} → {result}"
 
-        self._run_task("Substituir referências", task)
+        self._run_task("Substituir referências", task, after=lambda: self._open_generated(generated))
+
+    def _on_settings(self) -> None:
+        try:
+            config = load_config()
+        except LaudoError as e:
+            # A broken file must not lock the user out of fixing it here.
+            QMessageBox.warning(self, "Configurações", f"{e}\n\nOs valores padrão serão usados.")
+            config = Config()
+        folder = Path(self.folder_edit.text().strip()).expanduser()
+        dlg = SettingsDialog(config, folder if folder.is_dir() else None, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.status_label.setText(f"Configurações salvas em {config_path()}")
 
     def _on_captions(self) -> None:
         folder = self._folder()

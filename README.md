@@ -23,6 +23,7 @@ Para atualizar depois: `pipx upgrade laudo`
    ├── template.docx    # o modelo do Word
    ├── context.txt      # (opcional) variáveis
    ├── laudo.md         # o seu texto
+   ├── tabelas.docx     # (opcional) tabelas prontas
    └── fotos/           # as suas fotos
    ```
 
@@ -36,6 +37,8 @@ Para atualizar depois: `pipx upgrade laudo`
 3. Na janela:
    - **Legendas** — escreva uma legenda para cada foto.
    - **Gerar laudo** — cria o `laudo.docx` (marque **PDF** para gerar `laudo.pdf`).
+
+Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{pasta}` para incluir o nome da pasta do laudo, ex.: `laudo-{pasta}`) e marcar **Abrir laudo após gerar** para o documento abrir sozinho no Word/LibreOffice.
 
 Prefere o terminal? `laudo gen` cria o `laudo.docx`, e `laudo gen --pdf` cria o `laudo.pdf`.
 
@@ -74,9 +77,23 @@ Dentro do texto:
 - As fotos são numeradas automaticamente na ordem em que aparecem no documento.
 - `${foto1}` só funciona se a foto tiver sido inserida com `image` ou `image_group`; caso contrário, a geração para com um erro.
 
+### Tabelas
+
+Monte as tabelas no Word, num arquivo `tabelas.docx` na pasta do laudo, e dê um **título** a cada uma (botão direito na tabela → **Propriedades da Tabela** → **Texto Alt** → **Título**). No texto, escreva sozinho na linha:
+
+```
+table(Valores)
+```
+
+A tabela com o título `Valores` é copiada para esse ponto, com a formatação. No modelo, use `{{p table("Valores") }}`.
+
+### Editar o documento antes de numerar
+
+Marque **Pós-edição** antes de **Gerar laudo** (ou use `laudo gen --pos-edit`): as marcações `${...}` ficam no documento sem numerar. Edite o `laudo.docx` no Word e depois clique em **Substituir referências** (ou `laudo compile`) para gerar o `laudo-final.docx` numerado.
+
 ### Modelos compartilhados (opcional)
 
-Se você guarda os modelos numa pasta (uma subpasta por modelo, cada uma com seu `template.docx`), aponte a variável de ambiente `LAUDOS_TEMPLATES_FOLDER` para essa pasta. Depois, dentro da pasta do laudo, execute:
+Se você guarda os modelos numa pasta (uma subpasta por modelo, cada uma com seu `template.docx`), escolha essa pasta em **Configurações → Preferências…** na janela (ou `laudo config templates_folder <pasta>`). Depois, dentro da pasta do laudo, execute:
 
 ```bash
 laudo init <nome-do-modelo>
@@ -88,13 +105,15 @@ laudo init <nome-do-modelo>
 |---|---|
 | `laudo` | abre a janela principal |
 | `laudo gen [--pdf]` | gera o laudo |
+| `laudo gen --pos-edit` / `laudo compile` | gera sem numerar as referências / numera depois de editar |
 | `laudo captions` | abre só o editor de legendas |
+| `laudo config` | mostra ou altera as configurações (pasta de modelos, nome do arquivo gerado, abrir após gerar) |
 | `laudo reduce-images fotos fotos` | reduz fotos grandes (você escolhe o tamanho máximo). **Sobrescreve os originais**: use outra pasta de destino para preservá-los |
 | `laudo --help` | lista todos os comandos e opções |
 
 ## Documentação completa
 
-O [guia do usuário](https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md) cobre todo o resto: seções dentro dos arquivos `.md`, dados em `.json`, grupos de fotos no modelo, numeração de tabelas e figuras, modelos compartilhados e a lista completa de filtros e funções.
+O [guia do usuário](https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md) cobre todo o resto: seções dentro dos arquivos `.md`, dados em `.json`, grupos de fotos no modelo, tabelas prontas, numeração de tabelas e figuras, pós-edição, configurações, modelos compartilhados e a lista completa de filtros e funções.
 
 ## Licença
 

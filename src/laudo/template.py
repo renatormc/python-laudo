@@ -1,6 +1,6 @@
-import os
 from pathlib import Path
 
+from laudo.config import load_config
 from laudo.errors import TemplateNotFoundError
 
 
@@ -18,9 +18,8 @@ def get_template(name: str, workdir: Path) -> Path:
     template_ref = workdir / ".laudo" / ".template"
     if template_ref.is_file():
         tpl_name = Path(template_ref.read_text(encoding="utf-8").strip()).stem
-        templates_dir = os.environ.get("LAUDOS_TEMPLATES_FOLDER")
-        if templates_dir:
-            templates_path = Path(templates_dir)
+        templates_path = load_config().templates_path
+        if templates_path is not None:
             if templates_path.is_dir():
                 template_path = templates_path / tpl_name / f"{name}.docx"
                 if template_path.is_file():

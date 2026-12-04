@@ -60,6 +60,7 @@ def _read_markdown(content: str) -> str | dict[str, str]:
 # paragraph, so they must sit alone on their own line.
 IMAGE_GROUP_RE = re.compile(r'^[ \t]*image_group\([ \t]*([^,()\n]+?)[ \t]*,[ \t]*(\d+|[A-Za-z_]\w*)[ \t]*\)[ \t]*$', re.MULTILINE)
 IMAGE_RE = re.compile(r'^[ \t]*image\([ \t]*([^,()\n]+?)[ \t]*\)[ \t]*$', re.MULTILINE)
+TABLE_RE = re.compile(r'^[ \t]*(?:table|tabela)\([ \t]*([^()\n]+?)[ \t]*\)[ \t]*$', re.MULTILINE)
 _MACRO_LEFTOVER_RE = re.compile(r'\bimage(?:_group)?\(')
 
 
@@ -71,16 +72,22 @@ def _image_tag(m: re.Match[str]) -> str:
     return f"{{{{p subdoc('image_group', pics=[pics.require({m.group(1)!r})], cols=1) }}}}"
 
 
+def _table_tag(m: re.Match[str]) -> str:
+    name = m.group(1).strip().strip("'\"")
+    return f"{{{{p table({name!r}) }}}}"
+
+
 def _replace_pos_vars(content: str) -> tuple[str, int]:
     new_text, n_groups = IMAGE_GROUP_RE.subn(_image_group_tag, content)
     new_text, n_images = IMAGE_RE.subn(_image_tag, new_text)
+    new_text, n_tables = TABLE_RE.subn(_table_tag, new_text)
     for line in new_text.splitlines():
         if _MACRO_LEFTOVER_RE.search(line) and "subdoc('image_group'" not in line:
             raise LaudoError(
                 f"Uso inválido de image/image_group na linha: {line.strip()!r}. "
                 "Escreva image(nome) ou image_group(grupo, colunas) sozinho na linha."
             )
-    return new_text, n_groups + n_images
+    return new_text, n_groups + n_images + n_tables
 
 @dataclass
 class MarkdownContent:

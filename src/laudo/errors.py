@@ -8,3 +8,7 @@ class ImageNotFoundError(LaudoError, LookupError):
 
 class TemplateNotFoundError(LaudoError, FileNotFoundError):
     pass
+
+
+class TableNotFoundError(LaudoError, LookupError):
+    pass

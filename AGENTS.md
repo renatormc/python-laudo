@@ -10,6 +10,7 @@ src/laudo/
 ├── __main__.py          # CLI entry point (click)
 ├── core.py              # Core conversion logic
 ├── render_env.py        # Builds the Jinja env (filters/globals) shared by render and subdoc
+├── config.py            # User config (~/.config/laudo/config.json): templates_folder, output_name
 ├── errors.py            # LaudoError & friends: user-facing errors (CLI prints them without traceback)
 ├── docx_reference_replacer.py  # ${Label|ref} numbering (fast per-paragraph replace)
 ├── db.py                # SQLite caption storage (bulk get_captions/set_captions)
@@ -56,16 +57,26 @@ Templates are resolved in the following order:
 
 1. **Working folder**: Looks for `template.docx` in the project folder.
 2. **`.template` file**: If not found, reads the `.template` file in the `.laudo/` folder. The file should contain the template name (without extension).
-3. **`LAUDOS_TEMPLATES_FOLDER`**: If `.template` exists, looks for the template in the directory specified by the `LAUDOS_TEMPLATES_FOLDER` environment variable. The template file must be named `<name>.docx`.
+3. **Templates folder**: If `.template` exists, looks for `<templates_folder>/<template name>/<name>.docx`, where `templates_folder` comes from the user config (see [User configuration](#user-configuration)).
 
 Example `.template` file:
 ```
 my-report-template
 ```
 
-This would look for `my-report-template.docx` in `$LAUDOS_TEMPLATES_FOLDER`.
+This would look for `<templates_folder>/my-report-template/template.docx`.
 
 4. **Built-in templates**: As a last resort, looks for `<name>.docx` in the package's own `src/laudo/templates/` folder (e.g. `image_group.docx`). This applies to every lookup via `get_template()`, including `subdoc(...)`.
+
+## User configuration
+
+`config.py` stores app settings in `~/.config/laudo/config.json` (no environment variables). Fields of the `Config` dataclass:
+
+- `templates_folder` — shared templates folder (one subfolder per template).
+- `output_name` — generated file name without extension, default `laudo`; `{pasta}` is replaced by the working folder name. Use `default_output()` / `default_compile_paths()` instead of hardcoding `laudo.docx`.
+- `open_after_gen` (bool, default false) — open the generated file with the OS default app (`opener.open_file` in the CLI, `QDesktopServices` in the GUI) after `gen`/`compile`; the CLI's `--no-open` overrides it. Bool values are coerced by `parse_value()` (true/false, sim/não, 1/0).
+
+The legacy `LAUDOS_TEMPLATES_FOLDER` env var is only read while the config file does not exist. Edited via the GUI (**Configurações → Preferências…**, `gui/settings_dialog.py`) or `laudo config [key] [value]`. Tests isolate it by pointing `HOME`/`USERPROFILE` to a temp dir (autouse fixture in `tests/conftest.py`).
 
 ## Context Building
 
@@ -106,6 +117,14 @@ All data below is merged and passed to `docxtpl.DocxTemplate.render()`:
 - Optional keyword arguments are passed as context to the sub-template before embedding.
 - The returned subdocument can be inserted using docxtpl's subdocument syntax (e.g., `{{p subdoc("cover.docx") }}` or `{{p subdoc("cover.docx", title=title) }}`).
 
+### `table` global function
+
+- `globals/table_func.py` registers `table(name)` (alias `tabela`) in the docxtpl environment: `{{p table("Valores") }}`.
+- Looks for `tabelas.docx` in the working folder (then `context/`), finds the top-level table whose Word title (`w:tblPr/w:tblCaption`, Table Properties > Alt Text > Title) matches `name` (case/whitespace-insensitive), and inserts a subdoc containing only that table, so docxtpl/docxcompose carries its styles, numbering and images.
+- Missing file, unknown title (lists available titles) or duplicated titles raise `TableNotFoundError`.
+- By default an empty paragraph is added before and after the table (the markdown filter drops blank lines and zeroes paragraph spacing, so the table would stick to the text); `table(name, space=False)` disables it.
+- In `.md` files, `table(name)` (or `tabela(name)`) alone on a line expands to `{{p table('name') }}` (`core._replace_pos_vars`, like `image(...)` / `image_group(...)`).
+
 ### `markdown` Jinja2 filter
 - A custom filter named `markdown` is registered in the docxtpl environment.
 - For now it simply returns the raw markdown text unchanged.
@@ -131,6 +150,7 @@ laudo [command] [options]
 - `captions [--dir <folder>]` — open the caption editor (PySide6).
 - `template <name> [--dir <folder>]` — set the template name for a folder (creates `.laudo/.template` file).
 - `reduce-images <source> <dest> [--max N]` — reduce image sizes: folder → folder (recursive) or `.docx`/`.odt` → same format (embedded images). If `--max` is omitted, prompts for it with an `inquirer` list (default 450px; non-interactive stdin uses 450). `dest` may equal `source`.
+- `config [key] [value]` — list, show or change the user configuration.
 - `install` — install the `laudo` wrapper script to `~/.local/bin/`.
 
 ## GUI (`gui/`)

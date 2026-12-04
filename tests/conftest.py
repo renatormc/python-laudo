@@ -5,6 +5,16 @@ from PIL import Image
 from docx import Document
 
 
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep tests (and CLI subprocesses) away from the real ~/.config/laudo/config.json."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("LAUDOS_TEMPLATES_FOLDER", raising=False)
+    return home
+
+
 @pytest.fixture
 def template_path(tmp_path: Path) -> Path:
     path = tmp_path / "template.docx"

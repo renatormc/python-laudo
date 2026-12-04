@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import convert
+from .config import CONFIG_KEYS, config_path, default_compile_paths, default_output, load_config, parse_value, save_config
 from .core import _build_context, _parse_context_txt, compile_laudo, context_to_json
 from .errors import LaudoError
 
@@ -73,21 +74,30 @@ def _write_template_name(folder: Path, name: str) -> None:
     print(f"Template '{name}' set for {folder}")
 
 
-def _cmd_gen(dir_: Path | None, debug: Path | bool, pdf: bool, output: Path | None, template: Path | None, pos_edit: bool) -> None:
+def _open_if_configured(path: Path, no_open: bool) -> None:
+    if not no_open and load_config().open_after_gen:
+        from .opener import open_file
+
+        open_file(path)
+
+
+def _cmd_gen(dir_: Path | None, debug: Path | bool, pdf: bool, output: Path | None, template: Path | None, pos_edit: bool, no_open: bool = False) -> None:
     folder = _enter_dir(dir_)
     if output is None:
-        output = folder / ("laudo.pdf" if pdf else "laudo.docx")
+        output = default_output(folder, pdf)
     result = convert(folder, output, debug=debug, template=template, pos_edit=pos_edit)
     print(f"Generated: {result}")
+    _open_if_configured(result, no_open)
 
 
-def _cmd_compile(dir_: Path | None, source: Path | None, pdf: bool, output: Path | None) -> None:
+def _cmd_compile(dir_: Path | None, source: Path | None, pdf: bool, output: Path | None, no_open: bool = False) -> None:
     folder = _enter_dir(dir_)
-    source = source or folder / "laudo.docx"
-    if output is None:
-        output = folder / ("laudo-final.pdf" if pdf else "laudo-final.docx")
+    default_source, default_out = default_compile_paths(folder, pdf)
+    source = source or default_source
+    output = output or default_out
     result = compile_laudo(source.resolve(), output.resolve())
     print(f"Compiled: {result}")
+    _open_if_configured(result, no_open)
 
 
 def _cmd_captions(dir_: Path | None) -> None:
@@ -125,12 +135,12 @@ def _cmd_init(dir_: Path | None, name: str) -> None:
     folder = _enter_dir(dir_)
     _write_template_name(folder, name)
 
-    templates_dir = os.environ.get("LAUDOS_TEMPLATES_FOLDER")
-    if not templates_dir:
-        print("LAUDOS_TEMPLATES_FOLDER not set, skipping file copy")
+    templates_dir = load_config().templates_path
+    if templates_dir is None:
+        print("Templates folder not configured (run 'laudo config templates_folder <path>'), skipping file copy")
         return
 
-    src = Path(templates_dir) / name
+    src = templates_dir / name
     if not src.is_dir():
         print(f"Template folder not found: {src}, skipping file copy")
         return
@@ -142,6 +152,23 @@ def _cmd_init(dir_: Path | None, name: str) -> None:
             copied += 1
 
     print(f"Copied {copied} file(s) from {src} to {folder}")
+
+
+def _cmd_config(key: str | None, value: str | None) -> None:
+    config = load_config()
+    if key is None:
+        print(f"# {config_path()}")
+        for k in CONFIG_KEYS:
+            print(f"{k} = {getattr(config, k)}")
+        return
+    if key not in CONFIG_KEYS:
+        raise LaudoError(f"Configuração desconhecida: {key}. Opções: {', '.join(CONFIG_KEYS)}")
+    if value is None:
+        print(getattr(config, key))
+        return
+    parsed = parse_value(key, value)
+    setattr(config, key, parsed)
+    print(f"{key} = {parsed} (saved to {save_config(config)})")
 
 
 def _ask_max_resolution() -> int:
@@ -193,14 +220,16 @@ def main() -> None:
     gen_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
     gen_p.add_argument("--debug", nargs="?", const=True, default=None, type=Path, help="Print the template context before rendering, or write to a file if a path is provided")
     gen_p.add_argument("--pdf", action="store_true", help="Generate PDF instead of DOCX (requires pandoc)")
-    gen_p.add_argument("--output", type=Path, default=None, help="Output file path (default: laudo.docx or laudo.pdf in working directory)")
+    gen_p.add_argument("--output", type=Path, default=None, help="Output file path (default: configured output name, laudo.docx/.pdf unless changed)")
     gen_p.add_argument("--template", type=Path, default=None, help="Path to template file (default: template.docx in project folder)")
     gen_p.add_argument("--pos-edit", action="store_true", help="Keep ${...} references unnumbered so the document can be edited before 'laudo compile'")
+    gen_p.add_argument("--no-open", action="store_true", help="Do not open the generated file, even if open_after_gen is set")
     comp_p = sub.add_parser("compile", help="Number the ${...} references of a document generated with 'gen --pos-edit'.")
-    comp_p.add_argument("source", nargs="?", type=Path, default=None, help="Document generated with --pos-edit (default: laudo.docx in working directory)")
+    comp_p.add_argument("source", nargs="?", type=Path, default=None, help="Document generated with --pos-edit (default: <output name>.docx in working directory)")
     comp_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
     comp_p.add_argument("--pdf", action="store_true", help="Generate PDF instead of DOCX")
-    comp_p.add_argument("--output", type=Path, default=None, help="Output file path (default: laudo-final.docx or laudo-final.pdf in working directory)")
+    comp_p.add_argument("--no-open", action="store_true", help="Do not open the generated file, even if open_after_gen is set")
+    comp_p.add_argument("--output", type=Path, default=None, help="Output file path (default: <output name>-final.docx/.pdf in working directory)")
     cap_p = sub.add_parser("captions", help="Open the caption editor GUI.")
     cap_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
 
@@ -227,6 +256,10 @@ def main() -> None:
     red_p.add_argument("dest", type=Path, help="Destination folder or .docx file (may be the same as source)")
     red_p.add_argument("--max", dest="max_resolution", type=int, default=None, help="Maximum width/height in pixels (prompted if omitted)")
 
+    cfg_p = sub.add_parser("config", help=f"Show or change the user configuration ({config_path()}).")
+    cfg_p.add_argument("key", nargs="?", choices=CONFIG_KEYS, default=None, help="Setting to show or change (omit to list all)")
+    cfg_p.add_argument("value", nargs="?", default=None, help="New value (omit to show the current one)")
+
     sub.add_parser("install", help="Install the laudo wrapper script to ~/.local/bin.")
 
     args = parser.parse_args()
@@ -247,9 +280,9 @@ def _dispatch(args: argparse.Namespace) -> None:
         case "install":
             _cmd_install()
         case "gen":
-            _cmd_gen(args.dir, args.debug, args.pdf, args.output, args.template, args.pos_edit)
+            _cmd_gen(args.dir, args.debug, args.pdf, args.output, args.template, args.pos_edit, args.no_open)
         case "compile":
-            _cmd_compile(args.dir, args.source, args.pdf, args.output)
+            _cmd_compile(args.dir, args.source, args.pdf, args.output, args.no_open)
         case "captions":
             _cmd_captions(args.dir)
         case "gui":
@@ -262,6 +295,8 @@ def _dispatch(args: argparse.Namespace) -> None:
             _cmd_context(args.dir, args.output)
         case "init":
             _cmd_init(args.dir, args.name)
+        case "config":
+            _cmd_config(args.key, args.value)
         case "reduce-images":
             _cmd_reduce_images(args.source, args.dest, args.max_resolution)
 

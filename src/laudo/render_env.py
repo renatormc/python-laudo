@@ -17,6 +17,7 @@ def create_render_env(tpl: DocxTemplate, temp_folder: Path, workdir: Path) -> Re
     from .globals import register as register_globals
     from .globals.inline_image import InlineImage
     from .globals.subdoc_func import SubdocFunc
+    from .globals.table_func import TableFunc
 
     renv = RenderEnv(tpl=tpl, jinja_env=Environment(), temp_folder=temp_folder)
     env = renv.jinja_env
@@ -25,4 +26,5 @@ def create_render_env(tpl: DocxTemplate, temp_folder: Path, workdir: Path) -> Re
     register_globals(env)
     env.globals["subdoc"] = SubdocFunc(renv, workdir=workdir)
     env.globals["image"] = InlineImage(renv)
+    env.globals["table"] = env.globals["tabela"] = TableFunc(renv, workdir=workdir)
     return renv
