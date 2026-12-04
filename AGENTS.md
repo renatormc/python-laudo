@@ -125,8 +125,9 @@ Uses **click**:
 laudo [command] [options]
 ```
 
-- `gui [--dir <folder>]` — open the main PySide6 window (**default when no command is given**). Buttons for gen, captions, vars, context and reduce-images; tasks run in a background thread with a spinner, and errors are shown in a dialog.
+- `gui [--dir <folder>]` — open the main PySide6 window (**default when no command is given**). Buttons for gen (with PDF and Pós-edição checkboxes), compile, captions, vars and context, plus a Ferramentas menu with reduce-images; tasks run in a background thread with a spinner, and errors are shown in a dialog.
 - `gen [--dir <folder>] [--debug]` — generate docx/pdf from markdown files (default: current directory).
+- `compile [source] [--dir <folder>] [--pdf] [--output <file>]` — number the `${...}` references of a document generated with `gen --pos-edit` (default: `laudo.docx` → `laudo-final.docx`/`.pdf`); the source is left untouched. Logic in `core.compile_laudo()`.
 - `captions [--dir <folder>]` — open the caption editor (PySide6).
 - `template <name> [--dir <folder>]` — set the template name for a folder (creates `.laudo/.template` file).
 - `reduce-images <source> <dest> [--max N]` — reduce image sizes: folder → folder (recursive) or `.docx`/`.odt` → same format (embedded images). If `--max` is omitted, prompts for it with an `inquirer` list (default 450px; non-interactive stdin uses 450). `dest` may equal `source`.

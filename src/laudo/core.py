@@ -285,6 +285,33 @@ def gen_laudo(folder: Path, output: Path, *, debug: bool | Path = False, templat
     return render_doc(template_path, context, output, replace_references=not pos_edit, workdir=folder)
 
 
+def compile_laudo(source: Path, output: Path) -> Path:
+    """Number the ``${...}`` references of a document generated with ``pos_edit``.
+
+    ``source`` is left untouched (unless it equals ``output``), so it can still be
+    edited and compiled again. A ``.pdf`` output is converted with LibreOffice.
+    """
+    if not source.is_file():
+        raise LaudoError(
+            f"Documento '{source}' não encontrado. Gere o laudo com a opção de pós-edição antes de compilar."
+        )
+    replacer = DocxReferenceReplacer()
+    if output.suffix != ".pdf":
+        replacer.replace_references(source, output)
+        return output
+    from .pdf import convert_to_pdf
+
+    # LibreOffice names the pdf after the input file, so the intermediate docx
+    # gets the output's stem inside a temp folder (never clobbering ``source``).
+    temp_folder = Path(tempfile.mkdtemp(prefix="laudo_"))
+    try:
+        doc_path = temp_folder / f"{output.stem}{source.suffix}"
+        replacer.replace_references(source, doc_path)
+        return convert_to_pdf(doc_path, output)
+    finally:
+        shutil.rmtree(temp_folder, ignore_errors=True)
+
+
 def _write_debug(context: LaudoContext, debug: bool | Path) -> None:
     if isinstance(debug, Path) and debug.suffix == ".pkl":
         import pickle

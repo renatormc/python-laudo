@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from . import convert
-from .core import _build_context, _parse_context_txt, context_to_json
+from .core import _build_context, _parse_context_txt, compile_laudo, context_to_json
 from .errors import LaudoError
 
 
@@ -79,6 +79,15 @@ def _cmd_gen(dir_: Path | None, debug: Path | bool, pdf: bool, output: Path | No
         output = folder / ("laudo.pdf" if pdf else "laudo.docx")
     result = convert(folder, output, debug=debug, template=template, pos_edit=pos_edit)
     print(f"Generated: {result}")
+
+
+def _cmd_compile(dir_: Path | None, source: Path | None, pdf: bool, output: Path | None) -> None:
+    folder = _enter_dir(dir_)
+    source = source or folder / "laudo.docx"
+    if output is None:
+        output = folder / ("laudo-final.pdf" if pdf else "laudo-final.docx")
+    result = compile_laudo(source.resolve(), output.resolve())
+    print(f"Compiled: {result}")
 
 
 def _cmd_captions(dir_: Path | None) -> None:
@@ -186,7 +195,12 @@ def main() -> None:
     gen_p.add_argument("--pdf", action="store_true", help="Generate PDF instead of DOCX (requires pandoc)")
     gen_p.add_argument("--output", type=Path, default=None, help="Output file path (default: laudo.docx or laudo.pdf in working directory)")
     gen_p.add_argument("--template", type=Path, default=None, help="Path to template file (default: template.docx in project folder)")
-    gen_p.add_argument("--pos-edit", action="store_true", help="Enable position-based editing")
+    gen_p.add_argument("--pos-edit", action="store_true", help="Keep ${...} references unnumbered so the document can be edited before 'laudo compile'")
+    comp_p = sub.add_parser("compile", help="Number the ${...} references of a document generated with 'gen --pos-edit'.")
+    comp_p.add_argument("source", nargs="?", type=Path, default=None, help="Document generated with --pos-edit (default: laudo.docx in working directory)")
+    comp_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+    comp_p.add_argument("--pdf", action="store_true", help="Generate PDF instead of DOCX")
+    comp_p.add_argument("--output", type=Path, default=None, help="Output file path (default: laudo-final.docx or laudo-final.pdf in working directory)")
     cap_p = sub.add_parser("captions", help="Open the caption editor GUI.")
     cap_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
 
@@ -234,6 +248,8 @@ def _dispatch(args: argparse.Namespace) -> None:
             _cmd_install()
         case "gen":
             _cmd_gen(args.dir, args.debug, args.pdf, args.output, args.template, args.pos_edit)
+        case "compile":
+            _cmd_compile(args.dir, args.source, args.pdf, args.output)
         case "captions":
             _cmd_captions(args.dir)
         case "gui":

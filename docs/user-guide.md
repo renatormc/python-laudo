@@ -50,11 +50,15 @@ Execute `laudo` dentro da pasta do projeto (ou escolha a pasta em **Selecionar�
 
 | Botão | O que faz |
 |---|---|
-| **Gerar laudo** | cria o `laudo.docx` na pasta. Marque **PDF** para criar o `laudo.pdf` |
+| **Gerar laudo** | cria o `laudo.docx` na pasta. Marque **PDF** para criar o `laudo.pdf`. Marque **Pós-edição** para manter as marcações `${...}` sem numerar (veja [Pós-edição](#pós-edição)) |
+| **Substituir referências** | numera as referências `${...}` do `laudo.docx` gerado com pós-edição e cria o `laudo-final.docx` (ou `laudo-final.pdf` com **PDF** marcado) |
 | **Legendas** | abre o editor de legendas |
 | **Variáveis** | mostra as variáveis lidas do `context.txt` |
 | **Contexto** | mostra **tudo** o que está disponível para o modelo (variáveis, textos, fotos). Útil para descobrir o nome exato de uma variável |
-| **Reduzir imagens** | reduz imagens grandes de uma pasta, ou dentro de um `.docx`/`.odt` |
+
+No menu **Ferramentas → Reduzir imagens…** dá para reduzir imagens grandes de uma pasta, ou dentro de um `.docx`/`.odt`.
+
+O link **Guia do usuário** (ou **Ajuda → Guia do usuário**, tecla F1) abre este guia no navegador.
 
 As tarefas rodam em segundo plano. Se algo falhar, uma janela mostra o erro e os detalhes.
 
@@ -212,7 +216,15 @@ A geração para com um erro quando:
 - um `${nome}` cita algo que nunca foi inserido, ou
 - o mesmo `${Rótulo|nome}` aparece duas vezes.
 
-O `laudo gen --pos-edit` pula essa etapa e deixa as marcações `${...}` no documento.
+### Pós-edição
+
+Para editar o documento gerado antes de numerar as referências:
+
+1. Gere com **Pós-edição** marcado na janela (ou `laudo gen --pos-edit`). O `laudo.docx` sai com as marcações `${...}` intactas.
+2. Edite o `laudo.docx` à vontade (pode inserir, remover ou mover fotos e citações `${...}`).
+3. Clique em **Substituir referências** (ou `laudo compile`). As referências são numeradas e o resultado vai para `laudo-final.docx` (ou `laudo-final.pdf` com **PDF** marcado / `--pdf`).
+
+O `laudo.docx` editado não é alterado, então dá para corrigir e compilar de novo quantas vezes quiser. Os mesmos erros de referência (não encontrada / duplicada) são mostrados na compilação.
 
 ## Modelos
 
@@ -366,6 +378,7 @@ Todos os comandos aceitam `--dir <pasta>` para trabalhar em outra pasta (padrão
 | `laudo gen --template <arquivo>` | usa outro modelo |
 | `laudo gen --debug [arquivo]` | mostra tudo o que é passado ao modelo (ou salva num arquivo) |
 | `laudo gen --pos-edit` | mantém as marcações `${...}` sem numerá-las |
+| `laudo compile [arquivo] [--pdf] [--output <arquivo>]` | numera as referências de um laudo gerado com `--pos-edit` (padrão: `laudo.docx` → `laudo-final.docx`, ou `laudo-final.pdf` com `--pdf`) |
 | `laudo captions` | abre o editor de legendas |
 | `laudo vars` | mostra as variáveis do `context.txt` |
 | `laudo context [arquivo]` | mostra (ou salva) tudo o que está disponível para o modelo, em JSON |

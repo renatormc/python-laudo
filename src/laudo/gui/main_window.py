@@ -5,8 +5,8 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QColor, QFont, QIcon, QPainter, QPaintEvent, QPalette, QPen, QPixmap
+from PySide6.QtCore import QByteArray, QUrl, QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QColor, QFont, QIcon, QPainter, QPaintEvent, QPalette, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenuBar,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -32,6 +33,18 @@ from ..reduce import DEFAULT_RESOLUTION, RESOLUTION_CHOICES
 ASSETS_DIR = Path(__file__).parent / "assets"
 ICONS_DIR = ASSETS_DIR / "icons"
 APP_ICON = ASSETS_DIR / "icon.png"
+USER_GUIDE_URL = "https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md"
+
+# icon name -> (color on light theme, color on dark theme)
+ICON_COLORS: dict[str, tuple[str, str]] = {
+    "gen": ("#1e7d32", "#66bb6a"),       # green
+    "compile": ("#00838f", "#4dd0e1"),   # teal
+    "captions": ("#1565c0", "#64b5f6"),  # blue
+    "vars": ("#6a1b9a", "#ba68c8"),      # purple
+    "context": ("#c62828", "#ef5350"),   # red
+    "reduce": ("#e65100", "#ffa726"),    # orange
+    "folder": ("#b8860b", "#ffca28"),    # amber
+}
 
 
 def set_app_icon(app: QApplication) -> None:
@@ -197,9 +210,29 @@ class MainWindow(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
 
+        menu_bar = QMenuBar(self)
+        tools_menu = menu_bar.addMenu("&Ferramentas")
+        self.reduce_action = QAction(self._icon("reduce"), "&Reduzir imagens…", self)
+        self.reduce_action.setStatusTip("reduce-images — reduz imagens de uma pasta ou dentro de um .docx/.odt")
+        self.reduce_action.triggered.connect(self._on_reduce)
+        tools_menu.addAction(self.reduce_action)
+        help_menu = menu_bar.addMenu("A&juda")
+        guide_action = QAction("&Guia do usuário", self)
+        guide_action.setShortcut("F1")
+        guide_action.triggered.connect(self._open_user_guide)
+        help_menu.addAction(guide_action)
+        layout.setMenuBar(menu_bar)
+
         header = QLabel("Laudo")
         header.setStyleSheet("font-size: 18px; font-weight: bold;")
-        layout.addWidget(header)
+        guide_link = QLabel(f'<a href="{USER_GUIDE_URL}">Guia do usuário</a>')
+        guide_link.setOpenExternalLinks(True)
+        guide_link.setToolTip(f"Abrir o guia no navegador (F1)\n{USER_GUIDE_URL}")
+        header_row = QHBoxLayout()
+        header_row.addWidget(header)
+        header_row.addStretch(1)
+        header_row.addWidget(guide_link)
+        layout.addLayout(header_row)
 
         folder_row = QHBoxLayout()
         folder_row.addWidget(QLabel("Pasta:"))
@@ -216,14 +249,29 @@ class MainWindow(QWidget):
         self.gen_btn = self._make_button("Gerar laudo", "gen — gera o docx/pdf", self._on_gen, "gen")
         self.pdf_check = QCheckBox("PDF")
         self.pdf_check.setToolTip("Gerar PDF em vez de DOCX")
+        self.pos_edit_check = QCheckBox("Pós-edição")
+        self.pos_edit_check.setToolTip(
+            "Mantém as marcações ${...} sem numerar, para editar o documento\n"
+            "e depois numerá-las com \"Substituir referências\""
+        )
         gen_box = QHBoxLayout()
         gen_box.addWidget(self.gen_btn, 1)
         gen_box.addWidget(self.pdf_check)
+        gen_box.addWidget(self.pos_edit_check)
         grid.addLayout(gen_box, 0, 0)
         grid.addWidget(self._make_button("Legendas", "captions — editor de legendas", self._on_captions, "captions"), 0, 1)
         grid.addWidget(self._make_button("Variáveis", "vars — variáveis do context.txt", self._on_vars, "vars"), 0, 2)
-        grid.addWidget(self._make_button("Contexto", "context — contexto completo do template", self._on_context, "context"), 1, 0)
-        grid.addWidget(self._make_button("Reduzir imagens", "reduce-images", self._on_reduce, "reduce"), 1, 1)
+        grid.addWidget(
+            self._make_button(
+                "Substituir referências",
+                "compile — numera as referências ${...} de um laudo gerado com pós-edição\n"
+                "(cria laudo-final.docx, ou laudo-final.pdf com PDF marcado)",
+                self._on_compile,
+                "compile",
+            ),
+            1, 0,
+        )
+        grid.addWidget(self._make_button("Contexto", "context — contexto completo do template", self._on_context, "context"), 1, 1, 1, 2)
         layout.addLayout(grid)
 
         self.output = QPlainTextEdit()
@@ -231,6 +279,14 @@ class MainWindow(QWidget):
         mono = QFont("monospace")
         mono.setStyleHint(QFont.StyleHint.Monospace)
         self.output.setFont(mono)
+        # Terminal look, independent of the light/dark system theme.
+        self.output.setStyleSheet(
+            "QPlainTextEdit {"
+            " background-color: #1e1e1e; color: #d4d4d4;"
+            " selection-background-color: #264f78; selection-color: #ffffff;"
+            " border: 1px solid #3c3c3c; border-radius: 4px; padding: 6px;"
+            " }"
+        )
         layout.addWidget(self.output, 1)
 
         status_row = QHBoxLayout()
@@ -251,12 +307,20 @@ class MainWindow(QWidget):
         self._action_buttons.append(btn)
         return btn
 
+    def _icon_color(self, name: str) -> str:
+        """Per-icon accent color; lighter shades on dark themes for contrast."""
+        colors = ICON_COLORS.get(name)
+        if colors is None:
+            return self.palette().color(QPalette.ColorRole.ButtonText).name()
+        dark = self.palette().color(QPalette.ColorRole.Button).lightness() < 128
+        return colors[1] if dark else colors[0]
+
     def _icon(self, name: str) -> QIcon:
-        """Load a stroke SVG from assets/icons, tinted with the palette's text color."""
+        """Load a stroke SVG from assets/icons, tinted with its accent color."""
         path = ICONS_DIR / f"{name}.svg"
         if not path.is_file():
             return QIcon()
-        color = self.palette().color(QPalette.ColorRole.ButtonText).name()
+        color = self._icon_color(name)
         data = path.read_text(encoding="utf-8").replace("currentColor", color).encode("utf-8")
         renderer = QSvgRenderer(QByteArray(data))
         icon = QIcon()
@@ -269,6 +333,9 @@ class MainWindow(QWidget):
             painter.end()
             icon.addPixmap(pixmap)
         return icon
+
+    def _open_user_guide(self) -> None:
+        QDesktopServices.openUrl(QUrl(USER_GUIDE_URL))
 
     def _browse_folder(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Selecionar pasta", self.folder_edit.text())
@@ -288,6 +355,9 @@ class MainWindow(QWidget):
         self._busy = busy
         for btn in self._action_buttons:
             btn.setEnabled(not busy)
+        self.pdf_check.setEnabled(not busy)
+        self.pos_edit_check.setEnabled(not busy)
+        self.reduce_action.setEnabled(not busy)
         self.folder_edit.setEnabled(not busy)
         self.status_label.setText(message)
         if busy:
@@ -331,15 +401,40 @@ class MainWindow(QWidget):
         if folder is None:
             return
         pdf = self.pdf_check.isChecked()
+        pos_edit = self.pos_edit_check.isChecked()
         output = folder / ("laudo.pdf" if pdf else "laudo.docx")
 
         def task() -> str:
             from .. import convert
 
-            result = convert(folder, output)
+            result = convert(folder, output, pos_edit=pos_edit)
+            if pos_edit:
+                return f"Gerado (pós-edição, referências não numeradas): {result}"
             return f"Gerado: {result}"
 
         self._run_task("Gerar laudo", task)
+
+    def _on_compile(self) -> None:
+        folder = self._folder()
+        if folder is None:
+            return
+        source = folder / "laudo.docx"
+        if not source.is_file():
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Selecionar laudo gerado com pós-edição", str(folder), "Documentos (*.docx)"
+            )
+            if not path:
+                return
+            source = Path(path)
+        output = folder / ("laudo-final.pdf" if self.pdf_check.isChecked() else "laudo-final.docx")
+
+        def task() -> str:
+            from ..core import compile_laudo
+
+            result = compile_laudo(source, output)
+            return f"Referências substituídas: {source} → {result}"
+
+        self._run_task("Substituir referências", task)
 
     def _on_captions(self) -> None:
         folder = self._folder()
