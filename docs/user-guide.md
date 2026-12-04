@@ -208,12 +208,58 @@ table(Valores)
 
 `tabela(...)` funciona igual a `table(...)`, nos `.md` e no modelo.
 
-A tabela é copiada com a formatação (estilo, bordas, cores, imagens dentro das células). O resto do `tabelas.docx` é ignorado, então ele pode ter textos e tabelas sem título à vontade.
+A tabela é copiada com a formatação (estilo, bordas, cores, células mescladas, imagens dentro das células). O resto do `tabelas.docx` é ignorado, então ele pode ter textos e tabelas sem título à vontade.
+
+### Exemplo completo
+
+Um `tabelas.docx` pode guardar várias tabelas, com anotações para você mesmo entre elas:
+
+```
+tabelas.docx
+┌─────────────────────────────────────────────┐
+│ Valores apurados (rascunho — não vai p/ o   │  ← texto solto: ignorado
+│ laudo)                                      │
+│ ┌──────────────┬──────────┐                 │
+│ │ Item         │ Valor    │                 │  ← Título (Texto Alt): Valores
+│ │ Notebook     │ R$ 3.000 │                 │
+│ └──────────────┴──────────┘                 │
+│ ┌──────────────┬──────────┐                 │
+│ │ Nome         │ Função   │                 │  ← Título (Texto Alt): Pessoas
+│ │ Fulano       │ Perito   │                 │
+│ └──────────────┴──────────┘                 │
+│ ┌──────────────┐                            │
+│ │ ...          │                            │  ← sem título: ignorada
+│ └──────────────┘                            │
+└─────────────────────────────────────────────┘
+```
+
+E no `.md`, com a legenda numerada logo acima de cada tabela:
+
+```
+Os bens apreendidos e seus valores estão listados na tabela ${valores}.
+
+${Tabela|valores} Valores dos bens apreendidos
+
+table(Valores)
+
+As pessoas envolvidas constam na tabela ${pessoas}.
+
+${Tabela|pessoas} Pessoas envolvidas
+
+tabela(Pessoas)
+```
+
+→ "…listados na tabela 1", "Tabela 1 Valores dos bens apreendidos", a tabela, e assim por diante.
+
+### Cuidados
 
 - Maiúsculas/minúsculas e espaços extras no título não importam: `table(valores)` também encontra `Valores`.
 - Dois títulos iguais no `tabelas.docx` param a geração com um erro.
+- **Só a tabela é copiada**: uma legenda escrita no `tabelas.docx` acima ou abaixo da tabela não vai para o laudo. Escreva a legenda no `.md` (como no exemplo) ou dentro de uma célula da própria tabela.
+- Para numerar a tabela, use `${Tabela|nome}` na legenda (veja [Numeração automática](#numeração-automática)). Isso funciona também dentro das células da tabela.
+- **Variáveis não são substituídas** dentro do `tabelas.docx`: um `{{ cidade }}` numa célula aparece no laudo como `{{ cidade }}`. Para tabelas com valores do `context.txt` ou com uma linha por item, monte a tabela no próprio modelo com `{%tr for … %}` (veja [Modelos](#modelos)).
 - A tabela é inserida com uma linha em branco antes e outra depois, para não ficar colada no texto. No modelo, `{{p table("Valores", space=False) }}` insere a tabela sem essas linhas.
-- Para numerar a tabela, ponha `${Tabela|valores}` na legenda dela (veja [Numeração automática](#numeração-automática)).
+- O `tabelas.docx` pode ficar aberto no Word durante a geração (ele só é lido), mas salve-o antes de gerar, senão as últimas alterações não entram.
 
 ## Numeração automática
 
