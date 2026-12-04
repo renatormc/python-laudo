@@ -97,3 +97,36 @@ def test_cli_compile_missing_source(tmp_path: Path):
     )
     assert result.returncode == 1
     assert "pós-edição" in result.stderr
+
+
+def test_cli_add_context_menu_kde(isolated_home: Path, monkeypatch):
+    if not sys.platform.startswith("linux"):
+        return
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("KDE_SESSION_VERSION", raising=False)
+    result = subprocess.run(
+        [sys.executable, "-m", "laudo", "add-context-menu"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    menu = isolated_home / ".local" / "share" / "kio" / "servicemenus" / "laudo.desktop"
+    content = menu.read_text(encoding="utf-8")
+    assert "MimeType=inode/directory;" in content
+    assert "-m laudo gui --dir %f" in content
+    assert menu.stat().st_mode & 0o100
+
+    result = subprocess.run(
+        [sys.executable, "-m", "laudo", "add-context-menu", "--remove"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not menu.exists()
+
+
+def test_desktop_quote():
+    from laudo.context_menu import _desktop_quote
+
+    assert _desktop_quote("/usr/bin/python") == "/usr/bin/python"
+    assert _desktop_quote("/a b/python") == '"/a b/python"'
+    assert _desktop_quote("/a$b") == '"/a\\\\$b"'
+    assert _desktop_quote("/50%") == "/50%%"

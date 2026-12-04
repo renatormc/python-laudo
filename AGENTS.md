@@ -151,6 +151,7 @@ laudo [command] [options]
 - `template <name> [--dir <folder>]` — set the template name for a folder (creates `.laudo/.template` file).
 - `reduce-images <source> <dest> [--max N]` — reduce image sizes: folder → folder (recursive) or `.docx`/`.odt` → same format (embedded images). If `--max` is omitted, prompts for it with an `inquirer` list (default 450px; non-interactive stdin uses 450). `dest` may equal `source`.
 - `config [key] [value]` — list, show or change the user configuration.
+- `add-context-menu [--remove]` — add/remove an "Abrir no laudo" folder context menu entry that runs `<python> -m laudo gui --dir <folder>` without a terminal (`context_menu.py`): KDE Plasma service menu (`~/.local/share/kio/servicemenus/laudo.desktop`, `kservices5/ServiceMenus` on Plasma 5) or Windows registry under `HKCU\Software\Classes\Directory[\Background]\shell\laudo` using `pythonw.exe`.
 - `install` — install the `laudo` wrapper script to `~/.local/bin/`.
 
 ## GUI (`gui/`)

@@ -60,6 +60,18 @@ def _cmd_install() -> None:
                 print(f"  {path_hint}")
 
 
+def _cmd_add_context_menu(remove: bool) -> None:
+    from .context_menu import MENU_LABEL, install_context_menu
+
+    location = install_context_menu(remove=remove)
+    if remove:
+        print(f"Context menu '{MENU_LABEL}' removed ({location})")
+    else:
+        print(f"Context menu '{MENU_LABEL}' installed ({location})")
+        if sys.platform.startswith("linux"):
+            print("If it does not show up in Dolphin, restart it (or run 'kbuildsycoca6').")
+
+
 def _enter_dir(dir_: Path | None) -> Path:
     """chdir into ``dir_`` (when given) and return the project folder."""
     if dir_ is not None:
@@ -262,6 +274,9 @@ def main() -> None:
 
     sub.add_parser("install", help="Install the laudo wrapper script to ~/.local/bin.")
 
+    ctxm_p = sub.add_parser("add-context-menu", help="Add an 'Abrir no laudo' entry to the folder context menu (KDE Plasma/Dolphin or Windows Explorer).")
+    ctxm_p.add_argument("--remove", action="store_true", help="Remove the context menu entry instead")
+
     args = parser.parse_args()
 
     if args.command is None:
@@ -279,6 +294,8 @@ def _dispatch(args: argparse.Namespace) -> None:
     match args.command:
         case "install":
             _cmd_install()
+        case "add-context-menu":
+            _cmd_add_context_menu(args.remove)
         case "gen":
             _cmd_gen(args.dir, args.debug, args.pdf, args.output, args.template, args.pos_edit, args.no_open)
         case "compile":

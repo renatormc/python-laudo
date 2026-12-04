@@ -484,6 +484,19 @@ Todos os comandos aceitam `--dir <pasta>` para trabalhar em outra pasta (padrão
 | `laudo init <nome>` | inicia um projeto a partir de um modelo compartilhado |
 | `laudo template <nome>` | seleciona um modelo compartilhado para a pasta |
 | `laudo reduce-images <origem> <destino> [--max N]` | reduz imagens: pasta → pasta, ou dentro de um `.docx`/`.odt`. Sem `--max`, pergunta o tamanho (padrão 450 px). Se o destino for igual à origem, os originais são sobrescritos |
+| `laudo add-context-menu [--remove]` | adiciona (ou remove, com `--remove`) a opção **Abrir no laudo** ao clicar com o botão direito numa pasta, no Dolphin (KDE Plasma) ou no Explorador de Arquivos (Windows). Abre a janela principal naquela pasta, sem terminal |
+
+### Abrir pelo gerenciador de arquivos
+
+Execute uma vez:
+
+```bash
+laudo add-context-menu
+```
+
+A partir daí, clique com o botão direito numa pasta de laudo (ou no espaço vazio dentro dela) e escolha **Abrir no laudo**. Funciona no **Dolphin (KDE Plasma)** e no **Explorador de Arquivos do Windows** (no Windows 11, fica em **Mostrar mais opções**). Se a opção não aparecer no Dolphin, feche e abra o Dolphin de novo.
+
+Se você reinstalar o laudo em outro lugar, execute o comando de novo. Para remover: `laudo add-context-menu --remove`.
 
 ## Solução de problemas
 
