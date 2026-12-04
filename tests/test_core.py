@@ -180,6 +180,7 @@ def test_read_context_pics(sample_project: Path, monkeypatch):
     assert stems == {"logo", "photo"}
     logo = next(p for p in pics_ctx.pics if p["refname"] == "logo")
     assert logo["caption"] == ""
+    assert logo["label"] == "Foto"
     assert logo["path"].name == "logo.png"
     assert logo["thumb"] is not None
     assert logo["thumb"].is_file()
@@ -189,6 +190,42 @@ def test_read_context_pics(sample_project: Path, monkeypatch):
     assert pics_ctx.get("logo") is logo
     assert pics_ctx.get("nonexistent") is None
     assert bool(pics_ctx) is True
+
+
+def test_read_context_pics_custom_label(sample_project: Path, monkeypatch):
+    from laudo import db
+
+    monkeypatch.chdir(sample_project)
+    db.set_pic_infos([("logo", db.PicInfo("Logotipo", "Figura"))], sample_project)
+    pics_ctx = _read_context_pics(sample_project)
+    assert pics_ctx.get("logo")["label"] == "Figura"
+    assert pics_ctx.get("logo")["caption"] == "Logotipo"
+    assert pics_ctx.get("photo")["label"] == "Foto"
+
+
+def test_db_migrates_old_schema_without_label(tmp_path: Path):
+    import sqlite3
+
+    from laudo import db
+
+    path = tmp_path / ".laudo" / "pics.sqlite"
+    path.parent.mkdir()
+    conn = sqlite3.connect(str(path))
+    conn.execute(
+        "CREATE TABLE pics (filename TEXT PRIMARY KEY, caption TEXT NOT NULL DEFAULT '', "
+        "original_size INTEGER NOT NULL DEFAULT 1, include INTEGER NOT NULL DEFAULT 1)"
+    )
+    conn.execute("INSERT INTO pics (filename, caption) VALUES ('a', 'legenda')")
+    conn.commit()
+    conn.close()
+
+    assert db.get_pic_infos(tmp_path) == {"a": db.PicInfo("legenda", "")}
+    db.set_caption("a", "nova", tmp_path)  # caption-only writes keep the label
+    db.set_pic_infos([("b", db.PicInfo("", "Gráfico"))], tmp_path)
+    assert db.get_pic_infos(tmp_path) == {
+        "a": db.PicInfo("nova", ""),
+        "b": db.PicInfo("", "Gráfico"),
+    }
 
 
 def test_read_context_pics_empty(tmp_path: Path, monkeypatch):

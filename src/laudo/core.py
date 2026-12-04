@@ -164,19 +164,20 @@ def _read_context_pics(folder: Path) -> PicsContext:
     if not images:
         return PicsContext([])
 
-    captions = db.get_captions(folder)  # one query instead of one connection per image
+    infos = db.get_pic_infos(folder)  # one query instead of one connection per image
 
     def build(img: Path) -> dict:
         rel = img.relative_to(fotos)
         reduced = reduced_for(img, folder)
+        info = infos.get(img.stem, db.PicInfo())
         return {
             "refname": img.stem,
             "path": img,
-            "caption": captions.get(img.stem, ""),
+            "caption": info.caption,
             # resizing the (already small) reduced copy is much cheaper than the original
             "thumb": thumbnail_for(img, folder, source=reduced),
             "reduced": reduced,
-            "label": "Foto",
+            "label": info.label or db.DEFAULT_LABEL,
             "group": str(rel.parent) if rel.parent != Path(".") else "",
         }
 

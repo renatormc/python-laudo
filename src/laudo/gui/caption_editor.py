@@ -7,6 +7,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QApplication,
+    QComboBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -21,16 +22,33 @@ from PySide6.QtWidgets import (
 
 from .. import db, images
 
+LABEL_CHOICES = ["Foto", "Figura", "Imagem", "Ilustração", "Gráfico"]
+
+
+def _label_combo() -> QComboBox:
+    """Editable combo with common labels; the user may also type any other one."""
+    combo = QComboBox()
+    combo.setEditable(True)
+    combo.addItems(LABEL_CHOICES)
+    combo.setToolTip("Rótulo usado na numeração (ex.: Foto 3, Figura 3)")
+    return combo
+
+
+def _normalize_label(text: str) -> str:
+    """Store the default label as empty so it keeps following DEFAULT_LABEL."""
+    text = text.strip()
+    return "" if text == db.DEFAULT_LABEL else text
+
 
 class _ImageCard(QWidget):
     clicked = Signal()
 
-    def __init__(self, path: Path, thumb_path: Path, caption: str):
+    def __init__(self, path: Path, thumb_path: Path, info: db.PicInfo):
         super().__init__()
         self.path = path
         self.name = path.stem
         name = self.name
-        self._original = caption
+        self._original = db.PicInfo(info.caption, _normalize_label(info.label))
         layout = QVBoxLayout()
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(4)
@@ -46,7 +64,11 @@ class _ImageCard(QWidget):
         name_label.setStyleSheet("font-size: 11px; color: #555;")
         layout.addWidget(name_label)
 
-        self.caption_edit = QLineEdit(caption)
+        self.label_combo = _label_combo()
+        self.label_combo.setCurrentText(info.label or db.DEFAULT_LABEL)
+        layout.addWidget(self.label_combo)
+
+        self.caption_edit = QLineEdit(info.caption)
         self.caption_edit.setPlaceholderText("Legenda...")
         layout.addWidget(self.caption_edit)
 
@@ -57,11 +79,14 @@ class _ImageCard(QWidget):
         self.clicked.emit()
         super().mousePressEvent(event)
 
+    def info(self) -> db.PicInfo:
+        return db.PicInfo(self.caption_edit.text(), _normalize_label(self.label_combo.currentText()))
+
     def is_changed(self) -> bool:
-        return self.caption_edit.text() != self._original
+        return self.info() != self._original
 
     def mark_saved(self) -> None:
-        self._original = self.caption_edit.text()
+        self._original = self.info()
 
 
 class _ImageDialog(QDialog):
@@ -91,6 +116,10 @@ class _ImageDialog(QDialog):
         layout.addWidget(self._name_label)
 
         caption_layout = QHBoxLayout()
+        self._label_combo = _label_combo()
+        self._label_combo.setStyleSheet("padding: 6px 10px; font-size: 14px;")
+        caption_layout.addWidget(QLabel("Rótulo:"))
+        caption_layout.addWidget(self._label_combo)
         caption_label = QLabel("Legenda:")
         self._caption_edit = QLineEdit()
         self._caption_edit.setPlaceholderText("Legenda...")
@@ -136,6 +165,7 @@ class _ImageDialog(QDialog):
             self._image_label.setText("Imagem n\u00E3o encontrada")
         self._name_label.setText(card.name)
         self._caption_edit.setText(card.caption_edit.text())
+        self._label_combo.setCurrentText(card.label_combo.currentText())
         self._counter_label.setText(f"{self.index + 1} / {len(self.cards)}")
         self._prev_btn.setEnabled(self.index > 0)
         self._next_btn.setEnabled(self.index < len(self.cards) - 1)
@@ -144,6 +174,7 @@ class _ImageDialog(QDialog):
     def _apply_caption(self) -> None:
         card = self.cards[self.index]
         card.caption_edit.setText(self._caption_edit.text())
+        card.label_combo.setCurrentText(self._label_combo.currentText())
 
     def _go_prev(self) -> None:
         if self.index > 0:
@@ -227,11 +258,11 @@ class CaptionEditor(QWidget):
             self.grid_layout.addWidget(msg, 0, 0)
             return
 
-        captions = db.get_captions(self.dir_path)  # one query for all images
+        infos = db.get_pic_infos(self.dir_path)  # one query for all images
         cols = 4
         for i, img_path in enumerate(image_list):
             thumb = images.thumbnail_for(img_path, self.dir_path)
-            card = _ImageCard(img_path, thumb, captions.get(img_path.stem, ""))
+            card = _ImageCard(img_path, thumb, infos.get(img_path.stem, db.PicInfo()))
             card.clicked.connect(lambda idx=len(self.cards): self._open_card(idx))
             self.cards.append(card)
             self.grid_layout.addWidget(card, i // cols, i % cols)
@@ -276,10 +307,10 @@ class CaptionEditor(QWidget):
 
     def _save(self) -> None:
         changed = [card for card in self.cards if card.is_changed()]
-        db.set_captions(((card.name, card.caption_edit.text()) for card in changed), self.dir_path)
+        db.set_pic_infos(((card.name, card.info()) for card in changed), self.dir_path)
         for card in changed:
             card.mark_saved()
-        self.statusBar().showMessage(f"Saved {len(changed)} caption(s).", 3000)
+        self.statusBar().showMessage(f"Saved {len(changed)} image(s).", 3000)
 
     def statusBar(self) -> QStatusBar:
         parent = self.window()

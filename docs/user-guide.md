@@ -63,13 +63,14 @@ As tarefas rodam em segundo plano. Se algo falhar, uma janela mostra o erro e os
 Aberto pelo botão **Legendas** (ou por `laudo captions`).
 
 - Mostra todas as fotos de `fotos/`, cada uma com um campo de legenda.
+- Cada foto também tem um **rótulo** (`Foto`, `Figura`, `Imagem`… ou qualquer texto digitado). O padrão é `Foto`. O rótulo define a numeração: fotos com rótulo `Figura` são numeradas à parte, como `Figura 1`, `Figura 2`.
 - A caixa de busca filtra pelo nome do arquivo ou pela legenda.
 - Clique numa foto para vê-la grande. Nessa tela:
   - **Anterior / Próxima** navegam entre as fotos.
   - **Enter** guarda a legenda, copia o texto para a área de transferência e passa para a próxima foto.
 - Clique em **Salvar** para gravar as legendas. Fechar sem salvar descarta as alterações.
 
-No laudo, a legenda aparece junto da foto como `Foto 3 - <legenda>`.
+No laudo, a legenda aparece junto da foto como `<rótulo> 3 - <legenda>` (por exemplo, `Foto 3 - <legenda>`).
 
 ## Escrevendo o texto
 
@@ -172,7 +173,7 @@ A variável `pics` dá acesso a todas as fotos:
 | `pics.require("sala")` / `pics.require_group("local")` | o mesmo, mas para com um erro claro se faltar |
 | `{% if pics %}` | verdadeiro quando há pelo menos uma foto |
 
-Cada foto tem: `refname` (nome), `caption` (legenda), `group` (grupo), `label` (`"Foto"`), `path` (arquivo original), `reduced` (cópia usada no documento) e `thumb` (miniatura).
+Cada foto tem: `refname` (nome), `caption` (legenda), `group` (grupo), `label` (rótulo definido no editor de legendas; padrão `"Foto"`), `path` (arquivo original), `reduced` (cópia usada no documento) e `thumb` (miniatura).
 
 Para inserir uma grade de fotos diretamente no modelo:
 
