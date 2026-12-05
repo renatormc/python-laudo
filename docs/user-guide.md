@@ -101,7 +101,8 @@ Aberto pelo botão **Legendas** (ou por `laudo captions`).
 
 - Mostra todas as fotos de `fotos/`, cada uma com um campo de legenda.
 - Cada foto também tem um **rótulo** (`Foto`, `Figura`, `Imagem`… ou qualquer texto digitado). O padrão é `Foto`. O rótulo define a numeração: fotos com rótulo `Figura` são numeradas à parte, como `Figura 1`, `Figura 2`.
-- A caixa de busca filtra pelo nome do arquivo ou pela legenda.
+- Se houver subpastas em `fotos/`, aparece no topo um botão para cada grupo (subpasta): clique num grupo para ver só as fotos dele, ou em **Todos** para ver todas. Fotos soltas direto em `fotos/` ficam em **(sem grupo)**.
+- A caixa de busca filtra pelo nome do arquivo ou pela legenda (dentro do grupo selecionado).
 - Clique numa foto para vê-la grande. Nessa tela:
   - **Anterior / Próxima** navegam entre as fotos.
   - **Enter** guarda a legenda, copia o texto para a área de transferência e passa para a próxima foto.

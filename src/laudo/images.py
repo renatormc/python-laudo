@@ -25,6 +25,11 @@ def _fotos_dir(folder: Path | None = None) -> Path:
     return _root(folder) / "fotos"
 
 
+def fotos_dir(folder: Path | None = None) -> Path:
+    """Public accessor for the project's ``fotos/`` folder."""
+    return _fotos_dir(folder)
+
+
 def _thumbs_dir(folder: Path | None = None) -> Path:
     return _root(folder) / ".laudo" / "thumbs"
 

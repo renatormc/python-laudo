@@ -7,6 +7,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QApplication,
+    QButtonGroup,
     QComboBox,
     QGridLayout,
     QHBoxLayout,
@@ -43,10 +44,11 @@ def _normalize_label(text: str) -> str:
 class _ImageCard(QWidget):
     clicked = Signal()
 
-    def __init__(self, path: Path, thumb_path: Path, info: db.PicInfo):
+    def __init__(self, path: Path, thumb_path: Path, info: db.PicInfo, group: str = ""):
         super().__init__()
         self.path = path
         self.name = path.stem
+        self.group = group
         name = self.name
         self._original = db.PicInfo(info.caption, _normalize_label(info.label))
         layout = QVBoxLayout()
@@ -222,10 +224,20 @@ class CaptionEditor(QWidget):
         header.setStyleSheet("font-size: 18px; font-weight: bold; margin-bottom: 8px;")
         layout.addWidget(header)
 
+        # Group filter buttons (filled in _load_images; hidden when there are no subfolders)
+        self._group_bar = QWidget()
+        self._group_layout = QHBoxLayout(self._group_bar)
+        self._group_layout.setContentsMargins(0, 0, 0, 4)
+        self._group_buttons = QButtonGroup(self)
+        self._group_buttons.setExclusive(True)
+        self._group_buttons.buttonClicked.connect(lambda _btn: self._filter_cards())
+        self._group_bar.hide()
+        layout.addWidget(self._group_bar)
+
         self.filter_edit = QLineEdit()
         self.filter_edit.setPlaceholderText("Filtrar imagens...")
         self.filter_edit.setStyleSheet("padding: 6px 10px; font-size: 14px; margin-bottom: 8px;")
-        self.filter_edit.textChanged.connect(self._filter_cards)
+        self.filter_edit.textChanged.connect(lambda _text: self._filter_cards())
         layout.addWidget(self.filter_edit)
 
         scroll = QScrollArea()
@@ -259,13 +271,39 @@ class CaptionEditor(QWidget):
             return
 
         infos = db.get_pic_infos(self.dir_path)  # one query for all images
+        fotos = images.fotos_dir(self.dir_path)
         cols = 4
         for i, img_path in enumerate(image_list):
             thumb = images.thumbnail_for(img_path, self.dir_path)
-            card = _ImageCard(img_path, thumb, infos.get(img_path.stem, db.PicInfo()))
+            parent = img_path.relative_to(fotos).parent
+            group = parent.as_posix() if parent != Path(".") else ""
+            card = _ImageCard(img_path, thumb, infos.get(img_path.stem, db.PicInfo()), group)
             card.clicked.connect(lambda idx=len(self.cards): self._open_card(idx))
             self.cards.append(card)
             self.grid_layout.addWidget(card, i // cols, i % cols)
+        self._build_group_bar()
+
+    def _build_group_bar(self) -> None:
+        groups = sorted({card.group for card in self.cards})
+        if groups == [""]:
+            return  # only images directly in fotos/: nothing to filter by
+        choices: list[tuple[str, str | None]] = [("Todos", None)]
+        choices += [(g or "(sem grupo)", g) for g in groups]
+        for text, group in choices:
+            btn = QPushButton(text)
+            btn.setCheckable(True)
+            btn.setProperty("group", group)
+            btn.setStyleSheet("padding: 4px 12px;")
+            if group is None:
+                btn.setChecked(True)
+            self._group_buttons.addButton(btn)
+            self._group_layout.addWidget(btn)
+        self._group_layout.addStretch()
+        self._group_bar.show()
+
+    def _selected_group(self) -> str | None:
+        btn = self._group_buttons.checkedButton()
+        return None if btn is None else cast(str | None, btn.property("group"))
 
     def _open_card(self, index: int) -> None:
         visible = [c for c in self.cards if c.isVisible()]
@@ -278,7 +316,9 @@ class CaptionEditor(QWidget):
         dlg = _ImageDialog(visible, vis_index, self)
         dlg.exec()
 
-    def _filter_cards(self, text: str) -> None:
+    def _filter_cards(self) -> None:
+        text = self.filter_edit.text()
+        group = self._selected_group()
         for i in reversed(range(self.grid_layout.count())):
             item = self.grid_layout.itemAt(i)
             if item is not None:
@@ -292,7 +332,8 @@ class CaptionEditor(QWidget):
 
         matching = [
             card for card in self.cards
-            if not text or text.lower() in card.name.lower() or text.lower() in card.caption_edit.text().lower()
+            if (group is None or card.group == group)
+            and (not text or text.lower() in card.name.lower() or text.lower() in card.caption_edit.text().lower())
         ]
 
         cols = 4
