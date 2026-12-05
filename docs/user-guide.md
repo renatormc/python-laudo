@@ -47,21 +47,51 @@ meu_laudo/
 
 ## Janela principal
 
-Execute `laudo` dentro da pasta do projeto (ou escolha a pasta em **Selecionar…**).
+Execute `laudo` dentro da pasta do projeto (ou `laudo gui <pasta>`), use **Abrir no laudo** no menu de contexto da pasta ou abra o **Laudo** pelo menu do sistema (veja [Integração com o sistema](#integração-com-o-sistema)). Para trocar de pasta: **Arquivo → Abrir pasta…** (Ctrl+O).
+
+A janela é um editor dos arquivos da pasta (ou da subpasta `context/`, quando existir):
+
+- **À esquerda**, **Variáveis** e, abaixo de **TEXTOS (.md)**, cada arquivo `.md`. Os botões embaixo da lista (ou o clique com o botão direito) criam (**+**, Ctrl+N), excluem (**−**, Del — o arquivo vai para a lixeira) e renomeiam (**✎**, F2 ou dois cliques) os textos.
+- **No centro**, o item selecionado:
+  - **Variáveis** é um formulário com as variáveis do `context.txt` (nome e valor). Nomes inválidos ou repetidos ficam em vermelho. Ao salvar, os comentários (`#`) e a ordem do arquivo são mantidos.
+  - Um texto abre no editor, com cores para títulos, listas, `{{ variáveis }}`, `image(...)`, `table(...)`, `[[seções]]` e `${referências}`. Acima do editor aparece como inserir o texto no modelo (ex.: `{{p exame_local|markdown }}`).
+  - Clique com o botão direito no texto para inserir, no ponto clicado:
+
+    | Menu | Insere |
+    |---|---|
+    | **Inserir imagem** | `image(nome)`. As fotos aparecem separadas por grupo (subpasta de `fotos/`), com a legenda |
+    | **Inserir grupo de imagens** | `image_group(grupo, colunas)`. Pergunta o número de colunas |
+    | **Inserir tabela** | `table(título)`, com os títulos das tabelas do `tabelas.docx` |
+    | **Citar foto** | `${nome}`, que vira "3" em "Foto 3" (veja [Numeração automática](#numeração-automática)) |
+    | **Inserir variável** | `{{ nome }}`, com as variáveis do `context.txt` (inclusive as ainda não salvas) |
+    | **Formatação** | título 1/2/3, texto normal, negrito, itálico, item de lista e seção `[[nome]]` |
+
+    `image`, `image_group`, `table` e seções precisam ficar sozinhos na linha: se a linha clicada tiver texto, eles entram na linha de baixo.
+- **Embaixo**, o resultado das ações (por exemplo, o **Contexto**).
+
+**Ctrl+S** salva todos os arquivos alterados. Itens alterados aparecem com `*` na lista e no título da janela, e o laudo pergunta antes de fechar ou trocar de pasta.
+
+A lista acompanha a pasta: arquivos `.md` criados, apagados ou alterados em outro programa aparecem (ou são recarregados) sozinhos. Se um arquivo com alterações não salvas mudar fora do laudo, a barra de status avisa, e salvar grava a versão do editor.
+
+Barra de ferramentas (também no menu **Laudo**):
 
 | Botão | O que faz |
 |---|---|
-| **Gerar laudo** | cria o `laudo.docx` na pasta (o nome pode ser mudado nas [Configurações](#configurações)). Marque **PDF** para criar o `laudo.pdf`. Marque **Pós-edição** para manter as marcações `${...}` sem numerar (veja [Pós-edição](#pós-edição)) |
-| **Substituir referências** | numera as referências `${...}` do `laudo.docx` gerado com pós-edição e cria o `laudo-final.docx` (ou `laudo-final.pdf` com **PDF** marcado) |
+| **Salvar** | grava os arquivos alterados (Ctrl+S) |
+| **Gerar laudo** (F5) | salva e cria o `laudo.docx` na pasta (o nome pode ser mudado nas [Configurações](#configurações)). Marque **PDF** para criar o `laudo.pdf`. Marque **Pós-edição** para manter as marcações `${...}` sem numerar (veja [Pós-edição](#pós-edição)) |
+| **Substituir referências** (F6) | numera as referências `${...}` do `laudo.docx` gerado com pós-edição e cria o `laudo-final.docx` (ou `laudo-final.pdf` com **PDF** marcado) |
 | **Legendas** | abre o editor de legendas |
-| **Variáveis** | mostra as variáveis lidas do `context.txt` |
-| **Contexto** | mostra **tudo** o que está disponível para o modelo (variáveis, textos, fotos). Útil para descobrir o nome exato de uma variável |
+| **Contexto** | salva e mostra **tudo** o que está disponível para o modelo (variáveis, textos, fotos). Útil para descobrir o nome exato de uma variável |
+| **Editar template** | abre no Word/LibreOffice o `template.docx` usado pelo laudo, na mesma ordem do **Gerar laudo** (veja [Qual modelo é usado](#qual-modelo-é-usado)). Se for o template de um modelo compartilhado, a barra de status avisa: as alterações valem para todos os laudos que usam aquele modelo |
+| **Editar tabelas** | abre no Word/LibreOffice o `tabelas.docx` do laudo (veja [Tabelas prontas](#tabelas-prontas)). Se ele não existir, o laudo pergunta e cria um novo com os estilos do template |
+
+No menu **Arquivo** também ficam **Novo a partir de modelo…** e **Salvar como modelo…** (veja [Modelos compartilhados](#modelos-compartilhados)).
 
 No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado e a opção **Abrir laudo após gerar** (veja [Configurações](#configurações)).
 
-No menu **Ferramentas → Reduzir imagens…** dá para reduzir imagens grandes de uma pasta, ou dentro de um `.docx`/`.odt`.
+No menu **Ferramentas → Reduzir imagens…** dá para reduzir imagens grandes de uma pasta, ou dentro de um `.docx`/`.odt`. No mesmo menu, **Integrar ao sistema…** e **Remover integração com o sistema…** fazem o mesmo que o `laudo install-desktop` (veja [Integração com o sistema](#integração-com-o-sistema)).
 
-O link **Guia do usuário** (ou **Ajuda → Guia do usuário**, tecla F1) abre este guia no navegador.
+**Ajuda → Guia do usuário** (tecla F1) abre este guia no navegador.
 
 As tarefas rodam em segundo plano. Se algo falhar, uma janela mostra o erro e os detalhes.
 
@@ -138,6 +168,7 @@ cols = 2
 ```
 
 - Um `nome = valor` por linha. Linhas sem `=` são ignoradas.
+- Na janela, o item **Variáveis** edita este arquivo como um formulário.
 - Todo valor é **texto**. Use um filtro quando precisar de uma data ou de um número: `{{ data_pericia|data_simples }}`, `{{ cols|int }}`.
 
 ### Arquivos `.json`
@@ -200,6 +231,8 @@ O texto do laudo é escrito em markdown, mas markdown não é bom para tabelas: 
 Para esses casos, monte as tabelas direto no Word, do jeito que devem aparecer no laudo, e deixe o resto do texto no `.md`. O laudo copia cada tabela tal como está, com toda a formatação, para o ponto do texto onde você indicar. Assim você usa o Word para o que ele faz melhor (tabelas) e continua escrevendo o texto em markdown.
 
 Todas as tabelas ficam num único arquivo, `tabelas.docx`, na pasta do projeto (ou em `context/`), e cada uma é identificada pelo seu **título**:
+
+Na janela, o botão **Editar tabelas** abre o `tabelas.docx`. Se ele ainda não existir, o laudo cria um a partir do template do laudo (o mesmo usado pelo **Gerar laudo**): o arquivo novo traz os estilos, a numeração e a configuração de página do template, mas não o conteúdo nem o cabeçalho e o rodapé. Assim, as tabelas montadas nele usam os mesmos estilos do laudo final. O arquivo novo vem com uma tabela de exemplo de título `Exemplo`, que pode ser apagada. Sem template, ele é criado em branco.
 
 1. No `tabelas.docx`, clique com o botão direito na tabela → **Propriedades da Tabela** → aba **Texto Alt** → preencha o **Título** (por exemplo, `Valores`).
 2. No texto (`.md`), escreva `table(Valores)` **sozinho na linha**, como no `image(...)`. No modelo, use `{{p table("Valores") }}`, também sozinho no parágrafo.
@@ -337,7 +370,12 @@ modelos/
     └── laudo.md         # copiado para os projetos novos
 ```
 
-Numa pasta de projeto nova e vazia, `laudo init local-de-crime` seleciona o modelo e copia os outros arquivos dele (tudo, exceto `.docx`) para o projeto. O `laudo template <nome>` só seleciona o modelo, sem copiar nada.
+Numa pasta de projeto nova e vazia, `laudo init local-de-crime` seleciona o modelo e copia os outros arquivos dele (tudo, exceto `.docx`) para o projeto (para a subpasta `context/`, se existir). O `laudo template <nome>` só seleciona o modelo, sem copiar nada.
+
+Na janela:
+
+- **Arquivo → Novo a partir de modelo…** faz o mesmo que o `laudo init`. Se algum arquivo já existir na pasta, o laudo pergunta se deve substituí-lo ou mantê-lo (copiando só os que faltam).
+- **Arquivo → Salvar como modelo…** copia os `.md` e o `context.txt` do laudo aberto para `<pasta de modelos>/<modelo>/`. Escolha um modelo da lista ou digite um nome novo (a pasta é criada). Antes de copiar, o laudo mostra os arquivos e quais serão substituídos. Arquivos que já estão no modelo e não existem no laudo não são apagados.
 
 ### Subdocumentos (`subdoc`)
 
@@ -469,7 +507,7 @@ Todos os comandos aceitam `--dir <pasta>` para trabalhar em outra pasta (padrão
 
 | Comando | O que faz |
 |---|---|
-| `laudo` / `laudo gui` | abre a janela principal |
+| `laudo` / `laudo gui [pasta]` | abre a janela principal (padrão: a pasta atual) |
 | `laudo gen` | cria o `laudo.docx` |
 | `laudo gen --pdf` | cria o `laudo.pdf` |
 | `laudo gen --output <arquivo>` | escolhe o arquivo de saída |
@@ -484,19 +522,31 @@ Todos os comandos aceitam `--dir <pasta>` para trabalhar em outra pasta (padrão
 | `laudo init <nome>` | inicia um projeto a partir de um modelo compartilhado |
 | `laudo template <nome>` | seleciona um modelo compartilhado para a pasta |
 | `laudo reduce-images <origem> <destino> [--max N]` | reduz imagens: pasta → pasta, ou dentro de um `.docx`/`.odt`. Sem `--max`, pergunta o tamanho (padrão 450 px). Se o destino for igual à origem, os originais são sobrescritos |
-| `laudo add-context-menu [--remove]` | adiciona (ou remove, com `--remove`) a opção **Abrir no laudo** ao clicar com o botão direito numa pasta, no Dolphin (KDE Plasma) ou no Explorador de Arquivos (Windows). Abre a janela principal naquela pasta, sem terminal |
+| `laudo install-desktop [--remove]` | integra o laudo ao sistema (ou desfaz, com `--remove`): opção **Abrir no laudo** no menu de contexto das pastas (Dolphin, Nemo, Nautilus ou Explorador do Windows) e atalho **Laudo** no menu de aplicativos / Menu Iniciar. Veja [Integração com o sistema](#integração-com-o-sistema) |
 
-### Abrir pelo gerenciador de arquivos
+### Integração com o sistema
 
-Execute uma vez:
+Na janela, use **Ferramentas → Integrar ao sistema…**, ou execute uma vez no terminal:
 
 ```bash
-laudo add-context-menu
+laudo install-desktop
 ```
 
-A partir daí, clique com o botão direito numa pasta de laudo (ou no espaço vazio dentro dela) e escolha **Abrir no laudo**. Funciona no **Dolphin (KDE Plasma)** e no **Explorador de Arquivos do Windows** (no Windows 11, fica em **Mostrar mais opções**). Se a opção não aparecer no Dolphin, feche e abra o Dolphin de novo.
+A partir daí:
 
-Se você reinstalar o laudo em outro lugar, execute o comando de novo. Para remover: `laudo add-context-menu --remove`.
+- o **Laudo** aparece no menu de aplicativos (Linux, categoria Escritório) ou no **Menu Iniciar** (Windows). Aberto por ali, ele começa na sua pasta pessoal; use **Arquivo → Abrir pasta…**;
+- clique com o botão direito numa pasta de laudo (ou no espaço vazio dentro dela) e escolha **Abrir no laudo**. Funciona em:
+
+  | Gerenciador de arquivos | Onde aparece |
+  |---|---|
+  | **Dolphin** (KDE Plasma) | direto no menu |
+  | **Nemo** (Cinnamon / Linux Mint) | direto no menu |
+  | **Nautilus / Arquivos** (GNOME, Ubuntu) | direto no menu se o pacote `python3-nautilus` (ou `nautilus-python`) estiver instalado; sem ele, em **Scripts → Abrir no laudo** |
+  | **Explorador de Arquivos** (Windows) | direto no menu (no Windows 11, em **Mostrar mais opções**) |
+
+  Se a opção não aparecer, feche e abra o gerenciador de arquivos (no GNOME: `nautilus -q`; no Cinnamon: `nemo -q`). No GNOME, se você instalar o `python3-nautilus` depois, execute a integração de novo para trocar o script pelo item direto no menu.
+
+Tudo abre a janela sem terminal. Se você reinstalar o laudo em outro lugar, execute o comando de novo. Para remover: **Ferramentas → Remover integração com o sistema…** ou `laudo install-desktop --remove`.
 
 ## Solução de problemas
 

@@ -11,25 +11,13 @@ from jinja2 import Template
 
 from .docx_reference_replacer import DocxReferenceReplacer, raise_reference_errors
 from .errors import ImageNotFoundError, LaudoError
+from .project_files import context_folder, read_context_txt
 from .render_env import create_render_env
 from .template import get_template
 
 
 def _parse_context_txt(folder: Path) -> dict:
-    context: dict = {}
-    ctx_file = folder / "context.txt"
-    if not ctx_file.is_file():
-        return context
-    for line in ctx_file.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or "=" not in line:
-            continue
-        key, _, val = line.partition("=")
-        key = key.strip()
-        if not key:
-            continue
-        context[key] = val.strip()
-    return context
+    return dict(read_context_txt(folder))
 
 
 def _read_context_json(folder: Path) -> dict:
@@ -201,12 +189,10 @@ class LaudoContext:
     replaces: int
 
 def _build_context(folder: Path) -> LaudoContext:
-    context_folder = folder / "context"
-    if not context_folder.is_dir():
-        context_folder = folder
-    ctx_vars = _parse_context_txt(context_folder)
-    ctx_vars.update(_read_context_json(context_folder))
-    markdown_content = _read_context_markdown(context_folder, ctx_vars)
+    ctx_folder = context_folder(folder)
+    ctx_vars = _parse_context_txt(ctx_folder)
+    ctx_vars.update(_read_context_json(ctx_folder))
+    markdown_content = _read_context_markdown(ctx_folder, ctx_vars)
     ctx_vars.update(markdown_content.sections)
     ctx_vars["pics"] = _read_context_pics(folder)
     return LaudoContext(ctx=ctx_vars, replaces=markdown_content.replaces)

@@ -19,10 +19,25 @@ if TYPE_CHECKING:
 TABLES_FILENAME = "tabelas.docx"
 
 
+def tables_candidates(workdir: Path) -> list[Path]:
+    """Where ``tabelas.docx`` is looked for, in order."""
+    return [workdir / TABLES_FILENAME, workdir / "context" / TABLES_FILENAME]
+
+
+def find_tables_file(workdir: Path) -> Path | None:
+    return next((p for p in tables_candidates(workdir) if p.is_file()), None)
+
+
 def table_title(tbl: _Element) -> str:
     """Title set in Word under Table Properties > Alt Text > Title (``w:tblCaption``)."""
     caption = tbl.find(f"{qn('w:tblPr')}/{qn('w:tblCaption')}")
     return (caption.get(qn("w:val")) or "").strip() if caption is not None else ""
+
+
+def table_titles(path: Path) -> list[str]:
+    """Titles of the top-level tables of ``path``, in order (untitled tables skipped)."""
+    body = Document(str(path)).element.body
+    return [t for t in (table_title(tbl) for tbl in body.iterchildren(qn("w:tbl"))) if t]
 
 
 def _key(name: str) -> str:
@@ -40,9 +55,9 @@ class TableFunc:
 
     def _find_source(self) -> Path:
         if self._source is None:
-            candidates = [self.workdir / TABLES_FILENAME, self.workdir / "context" / TABLES_FILENAME]
-            found = next((p for p in candidates if p.is_file()), None)
+            found = find_tables_file(self.workdir)
             if found is None:
+                candidates = tables_candidates(self.workdir)
                 raise TableNotFoundError(
                     f"table(...): arquivo {TABLES_FILENAME} não encontrado. Locais procurados:\n"
                     + "\n".join(f"  - {p}" for p in candidates)
@@ -71,8 +86,7 @@ class TableFunc:
         return self._titles
 
     def _not_found(self, name: str, source: Path) -> TableNotFoundError:
-        body = Document(str(source)).element.body
-        titles = [t for t in (table_title(tbl) for tbl in body.iterchildren(qn("w:tbl"))) if t]
+        titles = table_titles(source)
         hint = (
             f"Títulos disponíveis: {', '.join(titles)}."
             if titles
@@ -106,3 +120,47 @@ class TableFunc:
         temp_path = self.renv.temp_folder / f"{uuid4().hex}.docx"
         doc.save(str(temp_path))
         return new_subdoc(self.renv.tpl, temp_path)
+
+
+EXAMPLE_TABLE_TITLE = "Exemplo"
+_NEW_FILE_HINT = (
+    "Monte aqui as tabelas do laudo. Dê um título a cada uma (botão direito na tabela → "
+    "Propriedades da Tabela → Texto Alt → Título) e insira no texto escrevendo, sozinho na linha, "
+    "table(título). Só as tabelas são copiadas para o laudo; este texto pode ficar ou ser apagado."
+)
+
+
+def create_tables_file(dest: Path, template: Path | None) -> Path:
+    """Create ``dest`` with the styles, numbering and page setup of ``template`` but none of its content.
+
+    Headers/footers are dropped (they often hold template tags) and an example table titled
+    ``EXAMPLE_TABLE_TITLE`` is added so the title mechanism is visible.
+    """
+    doc = Document(str(template)) if template is not None else Document()
+    body = doc.element.body
+    for child in list(body):
+        if child.tag != qn("w:sectPr"):
+            body.remove(child)
+    sect_pr = body.find(qn("w:sectPr"))
+    if sect_pr is not None:
+        for tag in ("w:headerReference", "w:footerReference", "w:titlePg"):
+            for ref in sect_pr.findall(qn(tag)):
+                sect_pr.remove(ref)
+
+    doc.add_paragraph(_NEW_FILE_HINT)
+    table = doc.add_table(rows=2, cols=2)
+    for style in ("Table Grid", "Tabela com grade"):
+        try:
+            table.style = style
+            break
+        except KeyError:
+            continue
+    for cell, text in zip(table._cells, ("Coluna 1", "Coluna 2", "valor", "valor")):
+        cell.text = text
+    caption = OxmlElement("w:tblCaption")
+    caption.set(qn("w:val"), EXAMPLE_TABLE_TITLE)
+    table._tbl.tblPr.append(caption)
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(dest))
+    return dest

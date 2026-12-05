@@ -34,9 +34,12 @@ Para atualizar depois: `pipx upgrade laudo`
    laudo
    ```
 
-3. Na janela:
+3. Na janela, à esquerda, aparecem **Variáveis** (o `context.txt`, editado como formulário) e cada arquivo `.md` da pasta. Edite e salve com Ctrl+S; o **+** cria um texto novo. No texto, o clique com o botão direito insere fotos (`image`, `image_group`), tabelas, citações de fotos, variáveis e formatação.
    - **Legendas** — escreva uma legenda para cada foto.
    - **Gerar laudo** — cria o `laudo.docx` (marque **PDF** para gerar `laudo.pdf`).
+   - **Editar template** / **Editar tabelas** — abrem o `template.docx` e o `tabelas.docx` no Word/LibreOffice (se o `tabelas.docx` não existir, ele é criado com os estilos do template).
+
+Para abrir o laudo pelo menu do sistema ou clicando com o botão direito numa pasta, use **Ferramentas → Integrar ao sistema…** (ou `laudo install-desktop`).
 
 Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{pasta}` para incluir o nome da pasta do laudo, ex.: `laudo-{pasta}`) e marcar **Abrir laudo após gerar** para o documento abrir sozinho no Word/LibreOffice.
 
@@ -85,7 +88,7 @@ Monte as tabelas no Word, num arquivo `tabelas.docx` na pasta do laudo, e dê um
 table(Valores)
 ```
 
-A tabela com o título `Valores` é copiada para esse ponto, com a formatação. No modelo, use `{{p table("Valores") }}`.
+A tabela com o título `Valores` é copiada para esse ponto, com a formatação. No modelo, use `{{p table("Valores") }}`. O botão **Editar tabelas** abre o `tabelas.docx` (ou cria um, com os estilos do template).
 
 ### Editar o documento antes de numerar
 
@@ -99,6 +102,8 @@ Se você guarda os modelos numa pasta (uma subpasta por modelo, cada uma com seu
 laudo init <nome-do-modelo>
 ```
 
+Na janela, **Arquivo → Novo a partir de modelo…** faz o mesmo, e **Arquivo → Salvar como modelo…** copia os `.md` e o `context.txt` do laudo para a pasta do modelo, para reaproveitar nos próximos.
+
 ## Outros comandos
 
 | Comando | O que faz |
@@ -108,6 +113,7 @@ laudo init <nome-do-modelo>
 | `laudo gen --pos-edit` / `laudo compile` | gera sem numerar as referências / numera depois de editar |
 | `laudo captions` | abre só o editor de legendas |
 | `laudo config` | mostra ou altera as configurações (pasta de modelos, nome do arquivo gerado, abrir após gerar) |
+| `laudo install-desktop` | coloca o **Laudo** no menu de aplicativos / Menu Iniciar e adiciona **Abrir no laudo** ao menu das pastas (Dolphin, Nemo, Nautilus e Windows) |
 | `laudo reduce-images fotos fotos` | reduz fotos grandes (você escolhe o tamanho máximo). **Sobrescreve os originais**: use outra pasta de destino para preservá-los |
 | `laudo --help` | lista todos os comandos e opções |
 

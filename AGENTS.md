@@ -10,6 +10,7 @@ src/laudo/
 ├── __main__.py          # CLI entry point (click)
 ├── core.py              # Core conversion logic
 ├── render_env.py        # Builds the Jinja env (filters/globals) shared by render and subdoc
+├── project_files.py     # context.txt read/write (keeps comments), .md naming rules, shared models (init / save as model)
 ├── config.py            # User config (~/.config/laudo/config.json): templates_folder, output_name
 ├── errors.py            # LaudoError & friends: user-facing errors (CLI prints them without traceback)
 ├── docx_reference_replacer.py  # ${Label|ref} numbering (fast per-paragraph replace)
@@ -19,7 +20,7 @@ src/laudo/
 ├── images.py            # Image listing, thumbnails, reduced
 ├── filters/             # Custom Jinja2 filters (markdown, etc.)
 ├── globals/             # Jinja2 globals (subdoc)
-├── gui/                 # PySide6 caption editor
+├── gui/                 # PySide6 main window (project file editor), caption editor
 └── pdf.py               # PDF export via LibreOffice
 ```
 
@@ -144,19 +145,19 @@ Uses **click**:
 laudo [command] [options]
 ```
 
-- `gui [--dir <folder>]` — open the main PySide6 window (**default when no command is given**). Buttons for gen (with PDF and Pós-edição checkboxes), compile, captions, vars and context, plus a Ferramentas menu with reduce-images; tasks run in a background thread with a spinner, and errors are shown in a dialog.
+- `gui [path] [--dir <folder>]` — open the main PySide6 window (**default when no command is given**) on a folder (a file path opens its folder and selects it). It edits the files of `context_folder(folder)` (`gui/project_editor.py`): side list with "Variáveis" (`context.txt` as a form, written by `project_files.write_context_txt`, which keeps comments/order) and each `.md` (`gui/markdown_editor.py` `MarkdownEdit` + `gui/markdown_highlighter.py`; its right-click menu inserts `image(...)`, `image_group(..., cols)`, `table(...)` (titles via `table_func.table_titles`), `${refname}`, `{{ var }}` and formatting; data comes from `InsertSources` callables evaluated when the menu opens; line macros go on their own line); new/rename/delete (to trash) of `.md` files; a `QFileSystemWatcher` keeps the list in sync with the disk and reloads unmodified files. Toolbar: save all, gen (PDF and Pós-edição checkboxes, saves first), compile, captions, context, "Editar template" (opens `get_template("template", folder)` with the OS default app) and "Editar tabelas" (opens `table_func.find_tables_file(folder)`; if missing, asks and creates `context_folder(folder)/tabelas.docx` with `table_func.create_tables_file(dest, template)`: a copy of the template with an empty body (no headers/footers), so styles, numbering and page setup are kept, plus an example table titled "Exemplo"). Arquivo menu: new text, open folder, save, "Novo a partir de modelo" (`copy_model_to_project`, same as `laudo init`) and "Salvar como modelo" (`save_project_as_model`: copies `.md` + `context.txt` to `<templates_folder>/<name>/`). Qt's own texts are translated with the system `qtbase` translator (`install_qt_translations`). `set_app_icon` also sets an explicit Windows AppUserModelID (`WINDOWS_APP_ID`), otherwise the taskbar shows the pythonw.exe icon. Tasks run in a background thread with a spinner, and errors are shown in a dialog.
 - `gen [--dir <folder>] [--debug]` — generate docx/pdf from markdown files (default: current directory).
 - `compile [source] [--dir <folder>] [--pdf] [--output <file>]` — number the `${...}` references of a document generated with `gen --pos-edit` (default: `laudo.docx` → `laudo-final.docx`/`.pdf`); the source is left untouched. Logic in `core.compile_laudo()`.
 - `captions [--dir <folder>]` — open the caption editor (PySide6).
 - `template <name> [--dir <folder>]` — set the template name for a folder (creates `.laudo/.template` file).
 - `reduce-images <source> <dest> [--max N]` — reduce image sizes: folder → folder (recursive) or `.docx`/`.odt` → same format (embedded images). If `--max` is omitted, prompts for it with an `inquirer` list (default 450px; non-interactive stdin uses 450). `dest` may equal `source`.
 - `config [key] [value]` — list, show or change the user configuration.
-- `add-context-menu [--remove]` — add/remove an "Abrir no laudo" folder context menu entry that runs `<python> -m laudo gui --dir <folder>` without a terminal (`context_menu.py`): KDE Plasma service menu (`~/.local/share/kio/servicemenus/laudo.desktop`, `kservices5/ServiceMenus` on Plasma 5) or Windows registry under `HKCU\Software\Classes\Directory[\Background]\shell\laudo` using `pythonw.exe`.
+- `install-desktop [--remove]` — also in the GUI under Ferramentas → "Integrar ao sistema…" / "Remover integração com o sistema…". Desktop integration (`desktop.py`), running `<python> -m laudo gui ...` without a terminal (`pythonw.exe` on Windows): (1) "Abrir no laudo" folder context menu → `gui --dir <folder>`: on Linux all of them are installed — KDE Plasma service menu (`~/.local/share/kio/servicemenus/laudo.desktop`, `kservices5/ServiceMenus` on Plasma 5), Nemo actions (`~/.local/share/nemo/actions/laudo{,-here}.nemo_action`, `%F`/`%P` with `Quote=double`), Nautilus: nautilus-python extension (`~/.local/share/nautilus-python/extensions/laudo_menu.py`, API 3.0/4.0) when `libnautilus-python.so` is found, else a script (`~/.local/share/nautilus/scripts/Abrir no laudo`); on Windows Windows registry `HKCU\Software\Classes\Directory[\Background]\shell\laudo`; (2) application menu entry: `~/.local/share/applications/laudo.desktop` (the GUI sets `desktopFileName` to `laudo`) or Start Menu `Laudo.lnk` (created via PowerShell `WScript.Shell`).
 - `install` — install the `laudo` wrapper script to `~/.local/bin/`.
 
 ## GUI (`gui/`)
 
-A PySide6 caption editor that displays all images from `fotos/` as thumbnails with a text field for each caption. Captions are saved to the SQLite database `pics.sqlite` in the `.laudo/` folder via `db.py`.
+`main_window.py` is the project file editor described in the CLI section. `caption_editor.py` is a PySide6 caption editor that displays all images from `fotos/` as thumbnails with a text field for each caption. Captions are saved to the SQLite database `pics.sqlite` in the `.laudo/` folder via `db.py`.
 
 ## Conventions
 

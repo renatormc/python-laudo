@@ -130,3 +130,50 @@ def test_table_space_false(tables_project: Path):
     _write_template(tables_project, "Antes", '{{p table("Valores", space=False) }}', "Depois")
     out = convert(tables_project, tables_project / "laudo.docx")
     assert _body_layout(out) == ["Antes", "TABLE", "Depois"]
+
+
+def _template_with_style_and_header(path: Path) -> None:
+    from docx.enum.style import WD_STYLE_TYPE
+
+    doc = Document()
+    style = doc.styles.add_style("Estilo Laudo", WD_STYLE_TYPE.PARAGRAPH)
+    style.font.bold = True
+    doc.sections[0].header.paragraphs[0].text = "{{ numero_laudo }}"
+    doc.sections[0].left_margin = 1270000
+    doc.add_paragraph("{{p laudo|markdown }}", style="Estilo Laudo")
+    doc.save(str(path))
+
+
+def test_create_tables_file_copies_template_styles(tmp_path: Path):
+    from laudo.globals.table_func import EXAMPLE_TABLE_TITLE, create_tables_file, table_title
+
+    template = tmp_path / "template.docx"
+    _template_with_style_and_header(template)
+    dest = create_tables_file(tmp_path / "tabelas.docx", template)
+
+    doc = Document(str(dest))
+    assert "Estilo Laudo" in [s.name for s in doc.styles]
+    assert doc.sections[0].left_margin == 1270000
+    assert not any("{{" in p.text for p in doc.paragraphs)
+    sect_pr = doc.element.body.find(qn("w:sectPr"))
+    assert sect_pr.find(qn("w:headerReference")) is None
+    tables = list(doc.element.body.iterchildren(qn("w:tbl")))
+    assert [table_title(t) for t in tables] == [EXAMPLE_TABLE_TITLE]
+    assert doc.tables[0].style.name == "Table Grid"
+
+
+def test_create_tables_file_without_template(tmp_path: Path):
+    from laudo.globals.table_func import create_tables_file, find_tables_file
+
+    create_tables_file(tmp_path / "tabelas.docx", None)
+    assert find_tables_file(tmp_path) == tmp_path / "tabelas.docx"
+
+
+def test_created_tables_file_works_with_table_macro(sample_project: Path):
+    from laudo.globals.table_func import create_tables_file
+
+    create_tables_file(sample_project / "tabelas.docx", sample_project / "template.docx")
+    (sample_project / "intro.md").write_text("Veja:\n\ntable(Exemplo)\n", encoding="utf-8")
+    _write_template(sample_project, "{{p intro|markdown }}")
+    out = convert(sample_project, sample_project / "laudo.docx")
+    assert _tables_text(out) == [[["Coluna 1", "Coluna 2"], ["valor", "valor"]]]

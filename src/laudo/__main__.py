@@ -1,14 +1,13 @@
 import argparse
 import json
 import os
-import shutil
 import stat
 import sys
 from pathlib import Path
 
 from . import convert
 from .config import CONFIG_KEYS, config_path, default_compile_paths, default_output, load_config, parse_value, save_config
-from .core import _build_context, _parse_context_txt, compile_laudo, context_to_json
+from .core import _build_context, compile_laudo, context_to_json
 from .errors import LaudoError
 
 
@@ -60,16 +59,20 @@ def _cmd_install() -> None:
                 print(f"  {path_hint}")
 
 
-def _cmd_add_context_menu(remove: bool) -> None:
-    from .context_menu import MENU_LABEL, install_context_menu
+def _cmd_install_desktop(remove: bool) -> None:
+    from .desktop import MENU_LABEL, install_desktop
 
-    location = install_context_menu(remove=remove)
+    locations = install_desktop(remove=remove)
     if remove:
-        print(f"Context menu '{MENU_LABEL}' removed ({location})")
+        print("Desktop integration removed:")
     else:
-        print(f"Context menu '{MENU_LABEL}' installed ({location})")
-        if sys.platform.startswith("linux"):
-            print("If it does not show up in Dolphin, restart it (or run 'kbuildsycoca6').")
+        print(f"Desktop integration installed: folder context menu '{MENU_LABEL}' "
+              "and application menu entry 'Laudo':")
+    for location in locations:
+        print(f"  {location}")
+    if not remove and sys.platform.startswith("linux"):
+        print("If something does not show up, restart the file manager (Dolphin: 'kbuildsycoca6'; "
+              "Nautilus: 'nautilus -q'; Nemo: 'nemo -q') or log out and in.")
 
 
 def _enter_dir(dir_: Path | None) -> Path:
@@ -80,9 +83,9 @@ def _enter_dir(dir_: Path | None) -> Path:
 
 
 def _write_template_name(folder: Path, name: str) -> None:
-    laudo_dir = folder / ".laudo"
-    laudo_dir.mkdir(parents=True, exist_ok=True)
-    (laudo_dir / ".template").write_text(f"{name}\n", encoding="utf-8")
+    from .project_files import write_template_name
+
+    write_template_name(folder, name)
     print(f"Template '{name}' set for {folder}")
 
 
@@ -118,10 +121,13 @@ def _cmd_captions(dir_: Path | None) -> None:
     run_gui(_enter_dir(dir_))
 
 
-def _cmd_gui(dir_: Path | None) -> None:
+def _cmd_gui(dir_: Path | None, path: Path | None = None) -> None:
     from .gui import run_main
 
-    run_main(dir_.resolve() if dir_ is not None else None)
+    target = path if path is not None else dir_
+    if target is not None and not target.exists():
+        raise LaudoError(f"Pasta ou arquivo não encontrado: {target}")
+    run_main(target.resolve() if target is not None else None)
 
 
 def _cmd_template(dir_: Path | None, name: str) -> None:
@@ -129,7 +135,9 @@ def _cmd_template(dir_: Path | None, name: str) -> None:
 
 
 def _cmd_vars(dir_: Path | None) -> None:
-    print(json.dumps(_parse_context_txt(_enter_dir(dir_)), indent=2, ensure_ascii=False))
+    from .project_files import context_folder, read_context_txt
+
+    print(json.dumps(read_context_txt(context_folder(_enter_dir(dir_))), indent=2, ensure_ascii=False))
 
 
 def _cmd_context(dir_: Path | None, output: Path | None) -> None:
@@ -157,12 +165,9 @@ def _cmd_init(dir_: Path | None, name: str) -> None:
         print(f"Template folder not found: {src}, skipping file copy")
         return
 
-    copied = 0
-    for item in src.iterdir():
-        if item.is_file() and item.suffix != ".docx":
-            shutil.copy2(item, folder / item.name)
-            copied += 1
+    from .project_files import copy_model_to_project
 
+    copied = len(copy_model_to_project(name, folder))
     print(f"Copied {copied} file(s) from {src} to {folder}")
 
 
@@ -246,6 +251,7 @@ def main() -> None:
     cap_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
 
     gui_p = sub.add_parser("gui", help="Open the main GUI (default when no command is given).")
+    gui_p.add_argument("path", nargs="?", type=Path, default=None, help="Project folder (or a .md file in it) to open")
     gui_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
 
     tpl_p = sub.add_parser("template", help="Set the template name for the current folder (creates .template file).")
@@ -274,8 +280,12 @@ def main() -> None:
 
     sub.add_parser("install", help="Install the laudo wrapper script to ~/.local/bin.")
 
-    ctxm_p = sub.add_parser("add-context-menu", help="Add an 'Abrir no laudo' entry to the folder context menu (KDE Plasma/Dolphin or Windows Explorer).")
-    ctxm_p.add_argument("--remove", action="store_true", help="Remove the context menu entry instead")
+    desk_p = sub.add_parser(
+        "install-desktop",
+        help="Integrate with the desktop: 'Abrir no laudo' folder context menu (Dolphin, Nemo, Nautilus or Windows Explorer), "
+             "and 'Laudo' entry in the application/Start menu.",
+    )
+    desk_p.add_argument("--remove", action="store_true", help="Remove the desktop integration instead")
 
     args = parser.parse_args()
 
@@ -294,8 +304,8 @@ def _dispatch(args: argparse.Namespace) -> None:
     match args.command:
         case "install":
             _cmd_install()
-        case "add-context-menu":
-            _cmd_add_context_menu(args.remove)
+        case "install-desktop":
+            _cmd_install_desktop(args.remove)
         case "gen":
             _cmd_gen(args.dir, args.debug, args.pdf, args.output, args.template, args.pos_edit, args.no_open)
         case "compile":
@@ -303,7 +313,7 @@ def _dispatch(args: argparse.Namespace) -> None:
         case "captions":
             _cmd_captions(args.dir)
         case "gui":
-            _cmd_gui(args.dir)
+            _cmd_gui(args.dir, args.path)
         case "template":
             _cmd_template(args.dir, args.name)
         case "vars":
