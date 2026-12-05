@@ -133,3 +133,25 @@ def test_cli_gen_opens_file_when_enabled(sample_project: Path, monkeypatch: pyte
 
     cli._cmd_gen(sample_project, None, False, None, None, False, no_open=True)
     assert len(opened) == 1
+
+
+def test_editor_font_config_and_validation(sample_project: Path):
+    from laudo.config import parse_value
+
+    assert parse_value("editor_font_size", "14") == 14
+    assert parse_value("editor_font_size", "") == 0
+    assert parse_value("editor_font_size", 0) == 0
+
+    for bad in ("abc", "-1", "5", "73", True):
+        with pytest.raises(LaudoError):
+            parse_value("editor_font_size", bad)
+    with pytest.raises(LaudoError):
+        save_config(Config(editor_font_size=100))
+
+    run = lambda *args: subprocess.run(  # noqa: E731
+        [sys.executable, "-m", "laudo", *args], capture_output=True, text=True, cwd=str(sample_project)
+    )
+    assert run("config", "editor_font", "Georgia").returncode == 0
+    assert run("config", "editor_font_size", "15").returncode == 0
+    cfg = load_config()
+    assert cfg.editor_font == "Georgia" and cfg.editor_font_size == 15

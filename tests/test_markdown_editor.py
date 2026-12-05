@@ -177,3 +177,60 @@ def test_insert_menus_placeholders(edit):
     actions = _actions(menu)
     assert not actions["Inserir &imagem > nenhuma foto em fotos/"].isEnabled()
     assert not actions["Inserir &variável > nenhuma variável no context.txt"].isEnabled()
+
+
+def test_editor_font_applied_in_window_and_settings_dialog(qapp, tmp_path: Path):
+    from PySide6.QtGui import QFontDatabase
+
+    from laudo.config import Config, load_config, save_config
+    from laudo.gui.main_window import MainWindow
+    from laudo.gui.project_editor import editor_font
+    from laudo.gui.settings_dialog import SettingsDialog
+
+    (tmp_path / "a.md").write_text("Texto A\n", encoding="utf-8")
+    (tmp_path / "b.md").write_text("Texto B\n", encoding="utf-8")
+
+    # Opening SettingsDialog with defaults and saving without touching font keeps defaults
+    dlg = SettingsDialog(Config(), tmp_path)
+    dlg._save()
+    assert load_config() == Config()
+
+    families = [f for f in QFontDatabase.families() if f != dlg.font_combo.currentText()]
+    chosen_family = families[0] if families else "Georgia"
+
+    # Changing font family and size in SettingsDialog saves them; reset button restores defaults
+    dlg = SettingsDialog(Config(), tmp_path)
+    assert not dlg.font_reset_btn.isEnabled()
+    if families:
+        dlg.font_combo.setCurrentFont(editor_font(Config(editor_font=chosen_family)))
+    else:
+        dlg.font_combo.setEditText(chosen_family)
+    dlg.font_size_spin.setValue(16)
+    assert dlg.font_reset_btn.isEnabled()
+    dlg._save()
+    saved = load_config()
+    assert saved.editor_font == chosen_family
+    assert saved.editor_font_size == 16
+
+    dlg2 = SettingsDialog(saved, tmp_path)
+    assert dlg2.font_reset_btn.isEnabled()
+    dlg2._reset_font()
+    assert not dlg2.font_reset_btn.isEnabled()
+    dlg2._save()
+    assert load_config() == Config()
+
+    # MainWindow loads configured font on startup and updates open documents live
+    save_config(Config(editor_font=chosen_family, editor_font_size=17))
+    window = MainWindow(tmp_path)
+    try:
+        assert window.editor.text_page.editor.font().pointSize() == 17
+        for entry in window.editor._entries:
+            assert entry.document.defaultFont().pointSize() == 17
+
+        window._apply_editor_font(Config(editor_font=chosen_family, editor_font_size=13))
+        assert window.editor.text_page.editor.font().pointSize() == 13
+        for entry in window.editor._entries:
+            assert entry.document.defaultFont().pointSize() == 13
+    finally:
+        window.agent_api.stop()
+        window.close()

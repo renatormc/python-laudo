@@ -36,9 +36,7 @@ def _label_combo() -> QComboBox:
 
 
 def _normalize_label(text: str) -> str:
-    """Store the default label as empty so it keeps following DEFAULT_LABEL."""
-    text = text.strip()
-    return "" if text == db.DEFAULT_LABEL else text
+    return db.normalize_label(text)
 
 
 class _ImageCard(QWidget):
@@ -89,6 +87,11 @@ class _ImageCard(QWidget):
 
     def mark_saved(self) -> None:
         self._original = self.info()
+
+    def set_info(self, info: db.PicInfo) -> None:
+        self.caption_edit.setText(info.caption)
+        self.label_combo.setCurrentText(info.label or db.DEFAULT_LABEL)
+        self.mark_saved()
 
 
 class _ImageDialog(QDialog):
@@ -346,12 +349,30 @@ class CaptionEditor(QWidget):
             if id(card) not in visible:
                 card.setVisible(False)
 
-    def _save(self) -> None:
+    def modified_names(self) -> list[str]:
+        return [card.name for card in self.cards if card.is_changed()]
+
+    def save_changes(self) -> list[str]:
         changed = [card for card in self.cards if card.is_changed()]
-        db.set_pic_infos(((card.name, card.info()) for card in changed), self.dir_path)
-        for card in changed:
-            card.mark_saved()
-        self.statusBar().showMessage(f"Saved {len(changed)} image(s).", 3000)
+        if changed:
+            db.set_pic_infos(((card.name, card.info()) for card in changed), self.dir_path)
+            for card in changed:
+                card.mark_saved()
+        return [card.name for card in changed]
+
+    def reload_from_db(self, *, discard: bool = False, names: set[str] | None = None) -> None:
+        infos = db.get_pic_infos(self.dir_path)
+        for card in self.cards:
+            if names is not None:
+                if card.name in names:
+                    card.set_info(infos.get(card.name, db.PicInfo()))
+            elif discard or not card.is_changed():
+                card.set_info(infos.get(card.name, db.PicInfo()))
+        self._filter_cards()
+
+    def _save(self) -> None:
+        saved = self.save_changes()
+        self.statusBar().showMessage(f"Saved {len(saved)} image(s).", 3000)
 
     def statusBar(self) -> QStatusBar:
         parent = self.window()

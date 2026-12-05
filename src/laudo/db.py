@@ -34,8 +34,17 @@ class PicInfo:
     label: str = ""  # empty means DEFAULT_LABEL
 
 
-def _db_path(folder: Path | None) -> Path:
+def db_path(folder: Path | None = None) -> Path:
     return (folder or Path.cwd()) / ".laudo" / _DB_NAME
+
+
+_db_path = db_path
+
+
+def normalize_label(text: str) -> str:
+    """Store the default label as empty so it keeps following DEFAULT_LABEL."""
+    text = text.strip()
+    return "" if text == DEFAULT_LABEL else text
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

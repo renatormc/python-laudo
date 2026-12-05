@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QFile, QFileSystemWatcher, QPoint, Qt, Signal
-from PySide6.QtGui import QFont, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut, QTextDocument
+from PySide6.QtGui import QFont, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -32,6 +32,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..config import Config
+from ..errors import LaudoError
 from ..project_files import (
     CONTEXT_TXT,
     MD_SUFFIX,
@@ -59,6 +61,23 @@ def _is_dark(widget: QWidget) -> bool:
 
 def _fixed_font() -> QFont:
     return QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+
+
+def default_editor_font() -> QFont:
+    font = _fixed_font()
+    if font.pointSize() <= 0:
+        font.setPointSize(10)
+    return font
+
+
+def editor_font(config: Config) -> QFont:
+    base = default_editor_font()
+    family = config.editor_font.strip()
+    font = QFont(family) if family else QFont(base)
+    size = config.editor_font_size if config.editor_font_size > 0 else base.pointSize()
+    if size > 0:
+        font.setPointSize(size)
+    return font
 
 
 def _read_text(path: Path) -> str:
@@ -236,15 +255,19 @@ class _TextPage(QWidget):
         self.hint = QLabel()
         self.hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.editor = MarkdownEdit()
-        self.editor.setFont(_fixed_font())
         self.editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
-        self.editor.setTabStopDistance(4 * self.editor.fontMetrics().horizontalAdvance(" "))
         self._blank = QTextDocument(self)
         self._blank.setDocumentLayout(QPlainTextDocumentLayout(self._blank))
+        self.set_editor_font(default_editor_font())
         layout = QVBoxLayout(self)
         layout.addWidget(self.title)
         layout.addWidget(self.hint)
         layout.addWidget(self.editor, 1)
+
+    def set_editor_font(self, font: QFont) -> None:
+        self.editor.setFont(font)
+        self._blank.setDefaultFont(font)
+        self.editor.setTabStopDistance(4 * self.editor.fontMetrics().horizontalAdvance(" "))
 
     def show_entry(self, entry: _MdEntry | None) -> None:
         if entry is None:
@@ -267,6 +290,7 @@ class ProjectEditor(QWidget):
         self._folder: Path | None = None
         self._project: Path | None = None
         self._entries: list[_MdEntry] = []
+        self._editor_font = default_editor_font()
         self._vars_dirty = False
         self._vars_on_disk: dict[str, str] = {}
         self._watcher = QFileSystemWatcher(self)
@@ -321,8 +345,56 @@ class ProjectEditor(QWidget):
         QShortcut(QKeySequence.StandardKey.Delete, self.list, self.delete_text, context=Qt.ShortcutContext.WidgetShortcut)
 
     # ------------------------------------------------------------ state
+    def set_editor_font(self, font: QFont) -> None:
+        """Apply ``font`` to the markdown editor and to every open ``.md`` document."""
+        self._editor_font = QFont(font)
+        self.text_page.set_editor_font(self._editor_font)
+        for entry in self._entries:
+            entry.document.setDefaultFont(self._editor_font)
+
     def folder(self) -> Path | None:
         return self._folder
+
+    def current_path(self) -> Path | None:
+        """The ``.md`` text shown in the editor (None when "Variáveis" is selected)."""
+        entry = self._current_entry()
+        return entry.path if entry is not None else None
+
+    def text_paths(self) -> list[Path]:
+        """The ``.md`` texts listed in the editor."""
+        return [e.path for e in self._entries]
+
+    def open_text(self, name: str, line: int | None = None, find: str = "") -> Path:
+        """Show the text ``name`` (e.g. ``intro.md``), scrolled to ``line`` (1-based) and/or with the
+        first occurrence of ``find`` (after that line) selected. Raises LaudoError when not found."""
+        if self._folder is None:
+            raise LaudoError("Nenhuma pasta aberta.")
+        self._sync_files()
+        path = self._folder / Path(name).name
+        if path.suffix.lower() != ".md":
+            path = path.with_suffix(".md")
+        row = self._row_of(path) if path.exists() else None
+        if row is None:
+            names = ", ".join(e.path.name for e in self._entries) or "nenhum"
+            raise LaudoError(f"Texto não encontrado: {name}. Disponíveis: {names}.")
+        self.list.setCurrentRow(row)
+        editor = self.text_page.editor
+        document = editor.document()
+        cursor = QTextCursor(document)
+        if line is not None:
+            block = document.findBlockByNumber(max(0, min(line - 1, document.blockCount() - 1)))
+            cursor = QTextCursor(block)
+        if find:
+            found = document.find(find, cursor)
+            if found.isNull():
+                found = document.find(find)
+            if found.isNull():
+                raise LaudoError(f"Trecho não encontrado em {path.name}: {find!r}")
+            cursor = found
+        editor.setTextCursor(cursor)
+        editor.centerCursor()
+        editor.setFocus()
+        return path
 
     def modified_files(self) -> list[str]:
         names = [CONTEXT_TXT] if self._vars_dirty else []
@@ -361,6 +433,19 @@ class ProjectEditor(QWidget):
         self._on_row_changed(row)
         self.dirty_changed.emit()
 
+    def reload_from_disk(self, discard: bool = False) -> None:
+        """Sync with the files on disk now; ``discard`` drops unsaved edits so they are reloaded too."""
+        if self._folder is None:
+            return
+        if discard:
+            for entry in self._entries:
+                entry.document.setModified(False)
+            self._vars_dirty = False
+            self._load_vars()
+        self._sync_files()
+        self._refresh_labels()
+        self.dirty_changed.emit()
+
     def _load_vars(self) -> None:
         assert self._folder is not None
         self._vars_on_disk = read_context_txt(self._folder)
@@ -395,7 +480,7 @@ class ProjectEditor(QWidget):
     def _make_entry(self, path: Path) -> _MdEntry:
         document = QTextDocument(self)
         document.setDocumentLayout(QPlainTextDocumentLayout(document))
-        document.setDefaultFont(_fixed_font())
+        document.setDefaultFont(self._editor_font)
         document.setPlainText(_read_text(path))
         document.setModified(False)
         highlighter = MarkdownHighlighter(document, dark=_is_dark(self))

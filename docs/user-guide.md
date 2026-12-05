@@ -84,10 +84,11 @@ Barra de ferramentas (também no menu **Laudo**):
 | **Contexto** | salva e mostra **tudo** o que está disponível para o modelo (variáveis, textos, fotos). Útil para descobrir o nome exato de uma variável |
 | **Editar template** | abre no Word/LibreOffice o `template.docx` usado pelo laudo, na mesma ordem do **Gerar laudo** (veja [Qual modelo é usado](#qual-modelo-é-usado)). Se for o template de um modelo compartilhado, a barra de status avisa: as alterações valem para todos os laudos que usam aquele modelo |
 | **Editar tabelas** | abre no Word/LibreOffice o `tabelas.docx` do laudo (veja [Tabelas prontas](#tabelas-prontas)). Se ele não existir, o laudo pergunta e cria um novo com os estilos do template |
+| **Agente de IA** (Ctrl+Shift+I) | abre, num painel da própria janela, o Claude Code, opencode ou Antigravity, já instruído a editar os textos e as legendas das fotos sem mexer nas marcações do laudo (veja [Edição com IA](#edição-com-ia)) |
 
 No menu **Arquivo** também ficam **Novo a partir de modelo…** e **Salvar como modelo…** (veja [Modelos compartilhados](#modelos-compartilhados)).
 
-No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado e a opção **Abrir laudo após gerar** (veja [Configurações](#configurações)).
+No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado, a opção **Abrir laudo após gerar**, a fonte do editor de textos e a ferramenta de IA (veja [Configurações](#configurações)).
 
 No menu **Ferramentas → Reduzir imagens…** dá para reduzir imagens grandes de uma pasta, ou dentro de um `.docx`/`.odt`. No mesmo menu, **Integrar ao sistema…** e **Remover integração com o sistema…** fazem o mesmo que o `laudo install-desktop` (veja [Integração com o sistema](#integração-com-o-sistema)).
 
@@ -299,6 +300,86 @@ tabela(Pessoas)
 - A tabela é inserida com uma linha em branco antes e outra depois, para não ficar colada no texto. No modelo, `{{p table("Valores", space=False) }}` insere a tabela sem essas linhas.
 - O `tabelas.docx` pode ficar aberto no Word durante a geração (ele só é lido), mas salve-o antes de gerar, senão as últimas alterações não entram.
 
+## Edição com IA
+
+O laudo abre uma ferramenta de IA de linha de comando num terminal dentro da própria janela, como se você a tivesse aberto no terminal, mas já preparada para editar os textos do laudo: ela sabe quais arquivos pode mexer, quais fotos existem e quais marcações não pode alterar. A partir daí, você conversa com a IA normalmente, na interface da própria ferramenta (pedir revisão, reescrita, novos parágrafos etc.).
+
+A ferramenta precisa estar instalada e com login feito:
+
+| Ferramenta | Programa | Sessão aberta com |
+|---|---|---|
+| Claude Code (padrão) | `claude` | `claude --append-system-prompt {system} {prompt}` |
+| opencode | `opencode` | `opencode --prompt {prompt}` |
+| Antigravity CLI | `agy` | `agy --dangerously-skip-permissions -i {prompt}` (aprova automaticamente as ações da ferramenta) |
+
+Na janela, clique em **Agente de IA** (Ctrl+Shift+I): os arquivos alterados são salvos e o agente abre no painel **Agente de IA**, à direita, na pasta do laudo, podendo editar todos os textos. Converse com ele ali mesmo. Conforme a IA altera os arquivos, os textos são recarregados no editor.
+
+No topo do painel ficam a escolha do agente (a escolha é lembrada) e o botão **Iniciar**/**Encerrar**. O painel pode ser arrastado para baixo, solto como janela à parte ou fechado no **×** (o agente continua rodando; clique de novo em **Agente de IA** para mostrá-lo). No terminal do painel:
+
+- tudo o que você digita vai para o agente, inclusive atalhos como Ctrl+S e F5;
+- **Ctrl+V** (ou o botão do meio do mouse) cola; selecione com o mouse e use **Ctrl+Shift+C** (ou **Ctrl+C** com algo selecionado) para copiar; o botão direito também tem **Copiar** e **Colar**;
+- **Shift+Enter** quebra a linha na mensagem;
+- a roda do mouse e **Shift+PageUp**/**Shift+PageDown** rolam o histórico.
+
+Ao fechar o laudo com o agente aberto, ele pergunta antes de encerrá-lo.
+
+**O agente também comanda o editor.** Nas instruções da sessão, ele recebe o endereço de uma API local da janela do laudo (só acessível neste computador e protegida por uma senha que muda a cada sessão) e a chama com `curl`. Assim, ele pode:
+
+| Ação | O que faz |
+|---|---|
+| `status` | vê quais textos existem, qual está aberto e o que tem alterações não salvas (textos e legendas) |
+| `open` | abre um texto no editor (rolando até uma linha ou selecionando um trecho) ou abre o editor de legendas (`captions=1`) |
+| `captions` | lista as fotos de `fotos/` com grupo, rótulo, legenda atual e arquivo |
+| `caption` | altera a legenda (e, se pedido, o rótulo) de uma ou mais fotos |
+| `message` | escreve um aviso no painel de resultados |
+| `save` | salva as alterações não salvas (textos e legendas) |
+| `gen` | gera o laudo (docx, PDF ou com pós-edição) e vê se deu erro |
+| `compile` | numera as referências de um laudo gerado com pós-edição |
+| `context` | vê tudo o que o modelo recebe (variáveis, textos, fotos) |
+| `check` | confere as marcações do laudo desde o início da sessão |
+
+Basta pedir, por exemplo: "gere o laudo em PDF", "me mostre onde você alterou", "padronize as legendas das fotos" ou "veja as fotos e escreva as legendas". No Claude Code e no Antigravity essas chamadas já vêm autorizadas; o opencode pode pedir sua permissão para rodar o `curl`. Erros da geração pedida pelo agente aparecem no painel de resultados, sem janela de erro. A API existe só enquanto a janela do laudo está aberta (o `laudo ai` no terminal não tem essas ações).
+
+**As marcações do laudo são protegidas.** A sessão começa com a IA lendo o arquivo `.laudo/ai/instrucoes.md`, que diz para não alterar, durante toda a sessão:
+
+- seções `[[nome]]`;
+- as linhas `image(...)`, `image_group(...)`, `table(...)` e `tabela(...)`;
+- as referências `${nome}` e `${Rótulo|nome}` (por exemplo, não trocar `${sala}` pelo número da foto);
+- as variáveis `{{ ... }}` e os comandos `{% ... %}`;
+- os demais arquivos (`context.txt`, `.docx`, `fotos/`).
+
+O arquivo também traz a lista das fotos e dos grupos que existem (para a IA citar só fotos que existem) e a instrução de não inventar fatos. No Claude Code, um lembrete dessas regras também vai nas instruções de sistema da sessão.
+
+**Conferência:** quando a sessão termina (você sai da ferramenta ou clica em **Encerrar**), o laudo compara os textos com o início da sessão. Se alguma marcação foi removida, alterada ou acrescentada, ou se a IA mexeu num arquivo fora da sessão, aparece um aviso com a lista e a pergunta se você quer desfazer. Para conferir a qualquer momento, use **Laudo → Conferir marcações após a IA**.
+
+**Desfazer:** **Laudo → Desfazer edição da IA** volta os textos e as legendas das fotos ao que eram no início da última sessão (a cópia fica em `.laudo/ai/backup/`).
+
+### Configurar
+
+Em **Configurações → Preferências…**:
+
+- **Ferramenta de IA** (`ai_tool`): a ferramenta padrão.
+- **Comando da IA** (`ai_command`): linha de comando completa, para usar outra ferramenta ou outras opções. `{prompt}` marca onde entra a mensagem inicial (sem ele, ela vai no final) e `{system}`, um lembrete curto das regras.
+
+```bash
+laudo config ai_tool opencode
+laudo config ai_command "claude --model sonnet --append-system-prompt {system} {prompt}"
+```
+
+### Pelo terminal
+
+`laudo ai` abre a sessão no próprio terminal e, ao sair da ferramenta, confere as marcações:
+
+```bash
+laudo ai                                            # todos os textos
+laudo ai "Revise a ortografia." -f exame.md         # só o exame.md, com um primeiro pedido
+laudo ai --tool antigravity                         # outra ferramenta
+laudo ai --check                                    # confere as marcações desde o início da sessão
+laudo ai --undo                                     # desfaz a última sessão
+```
+
+Confira sempre o texto editado pela IA antes de gerar o laudo.
+
 ## Numeração automática
 
 Toda foto inserida com `image`, `image_group` ou `caption(...)` recebe um número, na ordem em que aparece no documento: `Foto 1`, `Foto 2`…
@@ -400,7 +481,11 @@ As configurações valem para todos os projetos e ficam no arquivo `~/.config/la
 |---|---|---|
 | `templates_folder` | (vazio) | **Pasta de modelos**: pasta com uma subpasta por modelo (veja [Modelos compartilhados](#modelos-compartilhados)) |
 | `output_name` | `laudo` | **Nome do arquivo gerado**, sem extensão (`.docx` ou `.pdf` é acrescentado). `{pasta}` é trocado pelo nome da pasta do projeto |
+| `ai_tool` | `claude` | **Ferramenta de IA** usada em [Edição com IA](#edição-com-ia): `claude`, `opencode` ou `antigravity` |
+| `ai_command` | (vazio) | **Comando da IA**: linha de comando completa da sessão, com `{prompt}` (mensagem inicial) e `{system}` (lembrete das regras). Quando preenchido, é usado no lugar de `ai_tool` |
 | `open_after_gen` | `false` | **Abrir laudo após gerar**: abre o arquivo no programa padrão do sistema (Word, LibreOffice, leitor de PDF…) depois de **Gerar laudo** ou **Substituir referências**. No terminal, `--no-open` ignora a configuração |
+| `editor_font` | (vazio) | **Fonte do editor** de textos (`.md`), por exemplo `Cascadia Code` ou `Georgia`. Vazio usa a fonte monoespaçada padrão do sistema |
+| `editor_font_size` | `0` | **Tamanho da fonte do editor** em pontos (`6` a `72`). `0` usa o tamanho padrão do sistema |
 
 Exemplo: com `output_name` = `laudo-{pasta}`, gerar o laudo na pasta `caso-123` cria `laudo-caso-123.docx`. Na [pós-edição](#pós-edição), o resultado de **Substituir referências** fica em `laudo-caso-123-final.docx`.
 
@@ -409,6 +494,8 @@ laudo config                              # mostra todas as configurações
 laudo config output_name "laudo-{pasta}"  # muda uma configuração
 laudo config templates_folder D:/modelos
 laudo config open_after_gen true          # true/false (ou sim/não)
+laudo config editor_font "Cascadia Code"  # "" volta para a fonte padrão
+laudo config editor_font_size 13          # 0 volta para o tamanho padrão
 ```
 
 Quem usava a variável de ambiente `LAUDOS_TEMPLATES_FOLDER`: ela só é lida enquanto o arquivo de configuração não existe. Depois de salvar as configurações, vale a **Pasta de modelos**.
@@ -517,6 +604,7 @@ Todos os comandos aceitam `--dir <pasta>` para trabalhar em outra pasta (padrão
 | `laudo gen --pos-edit` | mantém as marcações `${...}` sem numerá-las |
 | `laudo config [chave] [valor]` | mostra ou altera as [configurações](#configurações) |
 | `laudo compile [arquivo] [--pdf] [--output <arquivo>]` | numera as referências de um laudo gerado com `--pos-edit` (padrão: `laudo.docx` → `laudo-final.docx`, ou `laudo-final.pdf` com `--pdf`) |
+| `laudo ai ["<pedido>"] [-f <texto.md>] [--tool <ferramenta>]` | abre neste terminal uma sessão de IA para editar os textos, sem mexer nas marcações do laudo, e confere as marcações ao sair (veja [Edição com IA](#edição-com-ia)). `--check` confere, `--undo` desfaz a última sessão |
 | `laudo captions` | abre o editor de legendas |
 | `laudo vars` | mostra as variáveis do `context.txt` |
 | `laudo context [arquivo]` | mostra (ou salva) tudo o que está disponível para o modelo, em JSON |

@@ -1,6 +1,6 @@
 [project]
 name = "laudo"
-version = "0.2.15"
+version = "0.2.16"
 description = "Generate forensic report using docxtpl templates"
 readme = "README.md"
 authors = [
@@ -23,9 +23,12 @@ dependencies = [
     "inquirer>=3.4.1",
     "PieXif>=1.1",
     "Pillow>=10.0",
+    "ptyprocess>=0.7 ; sys_platform != 'win32'",
     "PySide6>=6.6",
+    "pyte>=0.8.2",
     "python-dateutil>=2.9.0.post0",
     "python-docx-replace>=0.4.4",
+    "pywinpty>=2.0 ; sys_platform == 'win32'",
 ]
 
 [project.scripts]

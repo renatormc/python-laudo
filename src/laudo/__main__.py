@@ -188,6 +188,33 @@ def _cmd_config(key: str | None, value: str | None) -> None:
     print(f"{key} = {parsed} (saved to {save_config(config)})")
 
 
+def _cmd_ai(dir_: Path | None, request: str | None, files: list[Path], tool: str | None, undo: bool, check: bool) -> None:
+    from .ai import AI_PRESETS, check_session, restore_backup, run_session_here
+
+    folder = _enter_dir(dir_)
+    if undo:
+        restored = restore_backup(folder)
+        print("Restored: " + (", ".join(p.name for p in restored) or "nothing to change"))
+        return
+    if check:
+        result = check_session(folder)
+        print(result.summary())
+        if result.problems:
+            sys.exit(1)
+        return
+    config = load_config()
+    if tool is not None:
+        if tool not in AI_PRESETS:
+            raise LaudoError(f"Ferramenta de IA desconhecida: {tool}. Opções: {', '.join(AI_PRESETS)}")
+        config.ai_tool, config.ai_command = tool, ""
+    run_session_here(folder, files or None, request or "", config=config)
+    result = check_session(folder)
+    print()
+    print(result.summary())
+    if result.problems:
+        sys.exit(1)
+
+
 def _ask_max_resolution() -> int:
     from .reduce import DEFAULT_RESOLUTION, RESOLUTION_CHOICES
 
@@ -269,6 +296,20 @@ def main() -> None:
     init_p.add_argument("name", help="Template name (without extension)")
     init_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
 
+    ai_p = sub.add_parser(
+        "ai",
+        help="Open an interactive session of an AI agent (claude, opencode, antigravity) in this terminal, "
+             "instructed to edit the .md texts without changing the laudo markup (sections, image/image_group/"
+             "table lines, ${...} references, {{ }} tags); the markup is checked when the session ends.",
+    )
+    ai_p.add_argument("request", nargs="?", default=None, help="Optional first request for the agent")
+    ai_p.add_argument("--file", "-f", dest="files", action="append", type=Path, default=[],
+                      help="Text the agent may edit, e.g. intro.md (repeatable; default: every .md)")
+    ai_p.add_argument("--tool", default=None, help="AI tool preset: claude, opencode or antigravity (default: config ai_tool)")
+    ai_p.add_argument("--check", action="store_true", help="Check the markup against the start of the last AI session")
+    ai_p.add_argument("--undo", action="store_true", help="Restore the texts as they were when the last AI session started")
+    ai_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+
     red_p = sub.add_parser("reduce-images", help="Reduce image sizes in a folder or inside a .docx file.")
     red_p.add_argument("source", type=Path, help="Source folder or .docx file")
     red_p.add_argument("dest", type=Path, help="Destination folder or .docx file (may be the same as source)")
@@ -324,6 +365,8 @@ def _dispatch(args: argparse.Namespace) -> None:
             _cmd_init(args.dir, args.name)
         case "config":
             _cmd_config(args.key, args.value)
+        case "ai":
+            _cmd_ai(args.dir, args.request, args.files, args.tool, args.undo, args.check)
         case "reduce-images":
             _cmd_reduce_images(args.source, args.dest, args.max_resolution)
 

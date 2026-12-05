@@ -9,6 +9,8 @@ from .errors import LaudoError
 
 DEFAULT_OUTPUT_NAME = "laudo"
 FOLDER_PLACEHOLDER = "{pasta}"
+MIN_EDITOR_FONT_SIZE = 6
+MAX_EDITOR_FONT_SIZE = 72
 _DOC_SUFFIXES = (".docx", ".odt", ".pdf")
 _INVALID_NAME_CHARS = set('<>:"/\\|?*')
 # Legacy: before the config file existed, the templates folder came from this env var.
@@ -20,6 +22,12 @@ class Config:
     templates_folder: str = ""
     output_name: str = DEFAULT_OUTPUT_NAME
     open_after_gen: bool = False
+    editor_font: str = ""
+    editor_font_size: int = 0
+    # AI agent used by "Agente de IA" / ``laudo ai``: a preset name (see ai.AI_PRESETS)...
+    ai_tool: str = "claude"
+    # ...or a full command line, with {prompt} where the prompt goes (overrides ai_tool).
+    ai_command: str = ""
 
     @property
     def templates_path(self) -> Path | None:
@@ -28,22 +36,48 @@ class Config:
 
 CONFIG_KEYS: tuple[str, ...] = tuple(f.name for f in fields(Config))
 _BOOL_KEYS = frozenset(f.name for f in fields(Config) if f.type in (bool, "bool"))
+_INT_KEYS = frozenset(f.name for f in fields(Config) if f.type in (int, "int"))
 _TRUE = {"1", "true", "yes", "sim", "s", "on"}
 _FALSE = {"0", "false", "no", "nao", "não", "n", "off", ""}
 
 
-def parse_value(key: str, value: object) -> str | bool:
+def validate_editor_font_size(size: int) -> None:
+    if isinstance(size, bool) or (size != 0 and not (MIN_EDITOR_FONT_SIZE <= size <= MAX_EDITOR_FONT_SIZE)):
+        raise LaudoError(
+            f"Tamanho da fonte inválido: {size} (use 0 para o padrão ou um valor entre "
+            f"{MIN_EDITOR_FONT_SIZE} e {MAX_EDITOR_FONT_SIZE})."
+        )
+
+
+def parse_value(key: str, value: object) -> str | bool | int:
     """Coerce a raw value (from JSON or the command line) to the field's type."""
-    if key not in _BOOL_KEYS:
-        return str(value)
-    if isinstance(value, bool):
-        return value
-    text = str(value).strip().lower()
-    if text in _TRUE:
-        return True
-    if text in _FALSE:
-        return False
-    raise LaudoError(f"Valor inválido para {key}: {value!r} (use true ou false).")
+    if key in _BOOL_KEYS:
+        if isinstance(value, bool):
+            return value
+        text = str(value).strip().lower()
+        if text in _TRUE:
+            return True
+        if text in _FALSE:
+            return False
+        raise LaudoError(f"Valor inválido para {key}: {value!r} (use true ou false).")
+    if key in _INT_KEYS:
+        if isinstance(value, bool):
+            raise LaudoError(f"Valor inválido para {key}: {value!r} (esperado um número inteiro).")
+        if isinstance(value, int):
+            num = value
+        else:
+            raw = str(value).strip()
+            if raw == "":
+                num = 0
+            else:
+                try:
+                    num = int(raw)
+                except ValueError as e:
+                    raise LaudoError(f"Valor inválido para {key}: {value!r} (esperado um número inteiro).") from e
+        if key == "editor_font_size":
+            validate_editor_font_size(num)
+        return num
+    return str(value)
 
 
 def config_path() -> Path:
@@ -66,6 +100,7 @@ def load_config() -> Config:
 
 def save_config(config: Config) -> Path:
     validate_output_name(config.output_name)
+    validate_editor_font_size(config.editor_font_size)
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
