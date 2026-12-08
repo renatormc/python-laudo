@@ -3,10 +3,11 @@ from pathlib import Path
 from docxtpl import DocxTemplate
 from jinja2 import Environment
 
+from .config import Config
 from .custom_types import RenderEnv
 
 
-def create_render_env(tpl: DocxTemplate, temp_folder: Path, workdir: Path) -> RenderEnv:
+def create_render_env(tpl: DocxTemplate, temp_folder: Path, workdir: Path, config: Config | None = None) -> RenderEnv:
     """Build a RenderEnv with every laudo filter and global registered.
 
     Shared by the main render and by ``subdoc(...)`` so both see the same
@@ -19,7 +20,7 @@ def create_render_env(tpl: DocxTemplate, temp_folder: Path, workdir: Path) -> Re
     from .globals.subdoc_func import SubdocFunc
     from .globals.table_func import TableFunc
 
-    renv = RenderEnv(tpl=tpl, jinja_env=Environment(), temp_folder=temp_folder)
+    renv = RenderEnv(tpl=tpl, jinja_env=Environment(), temp_folder=temp_folder, config=config)
     env = renv.jinja_env
     register_filters(env)
     env.filters["markdown"] = MarkdownFilter(renv)

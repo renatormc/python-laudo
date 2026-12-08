@@ -25,7 +25,7 @@ class SubdocFunc:
         # The same subdoc (e.g. image_group) is usually used many times per render.
         if name not in self._templates:
             try:
-                self._templates[name] = get_template(name, self.workdir)
+                self._templates[name] = get_template(name, self.workdir, self.jenv.config)
             except TemplateNotFoundError as e:
                 raise TemplateNotFoundError(f"subdoc('{name}'): {e}") from e
         return self._templates[name]
@@ -37,7 +37,7 @@ class SubdocFunc:
 
         from laudo.render_env import create_render_env
 
-        renv = create_render_env(DocxTemplate(str(template)), self.jenv.temp_folder, self.workdir)
+        renv = create_render_env(DocxTemplate(str(template)), self.jenv.temp_folder, self.workdir, self.jenv.config)
         renv.tpl.render(kwargs, jinja_env=renv.jinja_env)
         output_path = self.jenv.temp_folder / f"{uuid4().hex}.docx"
         renv.tpl.save(str(output_path))

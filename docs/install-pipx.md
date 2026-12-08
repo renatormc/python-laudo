@@ -38,13 +38,15 @@ pipx ensurepath
 **Feche e abra o terminal de novo** para a mudança no `PATH` valer. Depois, instale o laudo:
 
 ```bash
-pipx install laudo
+pipx install "laudo[gui]"
 ```
+
+O `[gui]` inclui a janela do programa (sem ele, ficam só a linha de comando e a biblioteca Python).
 
 Se o Python 3.13+ não for o seu Python padrão, diga ao pipx qual usar:
 
 ```bash
-pipx install --python python3.13 laudo
+pipx install --python python3.13 "laudo[gui]"
 ```
 
 Para outros sistemas, veja o [guia oficial de instalação do pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html).

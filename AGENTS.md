@@ -6,7 +6,9 @@ Convert markdown files to **docx** or **pdf** using `docxtpl` templates and Libr
 
 ```
 src/laudo/
-├── __init__.py          # Public API: convert()
+├── __init__.py          # Public API: convert(), compile_document(), Project, captions, errors, __version__
+├── project.py           # Project: library facade over a project folder (variables, texts, photos, generate/compile)
+├── captions.py          # Public caption API: list_photos/get_photo/set_caption(s)/export… (Photo, CaptionUpdate)
 ├── __main__.py          # CLI entry point (click)
 ├── core.py              # Core conversion logic
 ├── render_env.py        # Builds the Jinja env (filters/globals) shared by render and subdoc
@@ -28,12 +30,22 @@ src/laudo/
 
 ## Public API
 
+Library usage is documented (pt-BR) in `docs/library.md`; keep it in sync when changing anything below.
+
 ```python
-def convert(
-    folder: str | Path,   # Folder containing the project files
-    output: str | Path,   # Output path — use .docx or .pdf extension
-) -> Path
+def convert(folder, output, *, debug=False, template=None, pos_edit=False, config=None) -> Path   # .docx only
+def compile_document(source, output) -> Path                                                      # .docx only
+class Project(folder)        # project.py: variables()/update_variables()/texts()/read_text()/write_text(),
+                             # photos()/photo()/set_caption(s)()/missing_captions()/export_captions(),
+                             # context()/generate(output=None, pos_edit=…)/compile()  (.docx only)
+laudo.captions               # captions.py: functions taking the folder first; return Photo(name, group, path, caption, label)
 ```
+
+- The library API produces `.docx` only (a `.pdf` output raises `LaudoError`): PDF conversion is left to the caller. PDF export (`pdf.py`) is a CLI/GUI feature, reached through `core.gen_laudo`/`core.compile_laudo`, which the CLI and GUI call directly.
+- `import laudo` must not import PySide6 (`tests/test_library.py` checks it); keep GUI imports inside `laudo.gui`.
+- Public functions accept `str | Path` and never depend on the cwd.
+- `config: Config | None` (`convert`, `Project`, `core.gen_laudo`/`render_doc`, `RenderEnv.config`, `template.get_template`) replaces `load_config()` so servers don't depend on `~/.config/laudo/config.json`; `None` keeps reading the user file. New code that reads config during generation must take it from there.
+- `captions.set_captions` validates every name before writing (all or nothing), collapses captions to one line and stores the default label as empty (`db.normalize_label`). The GUI's agent API (`_api_captions`/`_api_caption`) reuses it.
 
 ## Input Folder Structure
 
@@ -171,18 +183,19 @@ laudo [command] [options]
 - Type hints everywhere, no `Any` unless strictly necessary.
 - Use `pathlib.Path` for all file paths.
 - Use `docxtpl.DocxTemplate` for template rendering.
-- Use `subprocess.run(["libreoffice", "--headless", "--convert-to", "pdf", ...])` for pdf conversion.
+- PDF conversion goes through `pdf.convert_to_pdf`: LibreOffice headless with a per-thread user profile (`-env:UserInstallation`, so concurrent conversions work), converting into a temp dir and moving the result; failures/timeouts raise `LaudoError`, a missing LibreOffice `LibreOfficeNotFoundError`.
 - Business logic in `core.py`, I/O and assets in `assets.py`, pdf conversion in `pdf.py`.
 - Main function `convert()` lives in `__init__.py` as the public entry point.
 
 ## User documentation
 
 - User-facing documentation must be written in **Brazilian Portuguese (pt-BR)**: `README.md`, `docs/user-guide.md`, `docs/install-pipx.md` and any new file in `docs/`. Code, comments and this file stay in English.
-- `README.md` is also the PyPI page: keep it short (installation with `pipx install laudo`, quick start) and link to `docs/` with absolute URLs (`https://github.com/renatormc/python-laudo/blob/main/docs/...`); relative links break on PyPI.
+- `README.md` is also the PyPI page: keep it short (installation with `pipx install "laudo[gui]"`, quick start) and link to `docs/` with absolute URLs (`https://github.com/renatormc/python-laudo/blob/main/docs/...`); relative links break on PyPI.
 - When changing behavior (filters, globals, CLI options, markdown syntax), update `docs/user-guide.md` in the same change.
 
 ## Dependencies
 
+- Core dependencies must stay GUI-free (library use on servers). GUI-only packages (`PySide6`, `pyte`, `ptyprocess`, `pywinpty`) live in the `gui` extra (`pip install "laudo[gui]"`); the `dev` group pulls `laudo[gui]`. `__main__._gui()` turns a missing GUI package into a `LaudoError` with install help (`GUI_MISSING`), and `install-desktop` refuses without PySide6.
 - `docxtpl` — Jinja2-based docx template engine
 - `python-magic` (optional) — MIME type detection for assets
 - LibreOffice installed system-wide for PDF conversion

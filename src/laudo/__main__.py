@@ -4,10 +4,10 @@ import os
 import stat
 import sys
 from pathlib import Path
+from types import ModuleType
 
-from . import convert
 from .config import CONFIG_KEYS, config_path, default_compile_paths, default_output, load_config, parse_value, save_config
-from .core import _build_context, compile_laudo, context_to_json
+from .core import _build_context, compile_laudo, context_to_json, gen_laudo
 from .errors import LaudoError
 
 
@@ -60,8 +60,12 @@ def _cmd_install() -> None:
 
 
 def _cmd_install_desktop(remove: bool) -> None:
+    from importlib.util import find_spec
+
     from .desktop import MENU_LABEL, install_desktop
 
+    if not remove and find_spec("PySide6") is None:
+        raise LaudoError(GUI_MISSING)
     locations = install_desktop(remove=remove)
     if remove:
         print("Desktop integration removed:")
@@ -100,7 +104,7 @@ def _cmd_gen(dir_: Path | None, debug: Path | bool, pdf: bool, output: Path | No
     folder = _enter_dir(dir_)
     if output is None:
         output = default_output(folder, pdf)
-    result = convert(folder, output, debug=debug, template=template, pos_edit=pos_edit)
+    result = gen_laudo(folder, output, debug=debug, template=template, pos_edit=pos_edit)
     print(f"Generated: {result}")
     _open_if_configured(result, no_open)
 
@@ -115,15 +119,30 @@ def _cmd_compile(dir_: Path | None, source: Path | None, pdf: bool, output: Path
     _open_if_configured(result, no_open)
 
 
-def _cmd_captions(dir_: Path | None) -> None:
-    from .gui import run as run_gui
+GUI_MISSING = (
+    "A interface gráfica não está instalada. Instale o laudo com ela:\n"
+    '  pipx install --force "laudo[gui]"     (ou: pip install "laudo[gui]")'
+)
+_GUI_PACKAGES = frozenset({"PySide6", "shiboken6", "pyte", "ptyprocess", "winpty"})
 
-    run_gui(_enter_dir(dir_))
+
+def _gui() -> ModuleType:
+    """Import ``laudo.gui``; a missing optional GUI dependency becomes a LaudoError with install help."""
+    try:
+        from . import gui
+    except ImportError as e:
+        if (e.name or "").split(".")[0] in _GUI_PACKAGES:
+            raise LaudoError(GUI_MISSING) from e
+        raise
+    return gui
+
+
+def _cmd_captions(dir_: Path | None) -> None:
+    _gui().run(_enter_dir(dir_))
 
 
 def _cmd_gui(dir_: Path | None, path: Path | None = None) -> None:
-    from .gui import run_main
-
+    run_main = _gui().run_main
     target = path if path is not None else dir_
     if target is not None and not target.exists():
         raise LaudoError(f"Pasta ou arquivo não encontrado: {target}")
@@ -330,12 +349,11 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    if args.command is None:
-        _cmd_gui(None)
-        return
-
     try:
-        _dispatch(args)
+        if args.command is None:
+            _cmd_gui(None)
+        else:
+            _dispatch(args)
     except LaudoError as e:
         print(f"Erro: {e}", file=sys.stderr)
         sys.exit(1)

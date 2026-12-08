@@ -16,6 +16,8 @@ Tudo o que dá para fazer com o laudo, da estrutura da pasta a cada filtro dispo
 - [Linha de comando](#linha-de-comando)
 - [Solução de problemas](#solução-de-problemas)
 
+Para usar o laudo dentro de outro programa Python, veja [laudo como biblioteca](library.md).
+
 ---
 
 ## Como funciona
@@ -651,3 +653,5 @@ Tudo abre a janela sem terminal. Se você reinstalar o laudo em outro lugar, exe
 | `Template 'x.docx' não encontrado` | a mensagem lista todas as pastas procuradas; adicione o arquivo ou corrija o `.laudo/.template` |
 | `No filter named '…'` | esse filtro não existe, ou um filtro do laudo foi usado dentro de um `.md` (só é permitido no modelo) |
 | Uma variável aparece vazia | abra **Contexto** e confira o nome exato da variável |
+| `A interface gráfica não está instalada` | o laudo foi instalado sem a janela; reinstale com `pipx install --force "laudo[gui]"` |
+| `LibreOffice não encontrado` | instale o LibreOffice para gerar PDF |

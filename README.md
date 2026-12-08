@@ -7,12 +7,16 @@ Escreva o laudo em **Markdown**, coloque as fotos numa pasta e receba um documen
 Você precisa do **Python 3.13+** e do **pipx** ([como instalar o pipx](https://github.com/renatormc/python-laudo/blob/main/docs/install-pipx.md)). Depois, execute:
 
 ```bash
-pipx install laudo
+pipx install "laudo[gui]"
 ```
+
+O `[gui]` instala também a janela do programa. Sem ele, ficam só a linha de comando e a [biblioteca](https://github.com/renatormc/python-laudo/blob/main/docs/library.md).
 
 Para gerar PDF, instale também o [LibreOffice](https://pt-br.libreoffice.org/baixe-ja/libreoffice-novo/).
 
 Para atualizar depois: `pipx upgrade laudo`
+
+> Instalou uma versão anterior com `pipx install laudo`? Reinstale com `pipx install --force "laudo[gui]"` para continuar recebendo a janela nas atualizações.
 
 ## Primeiros passos
 
@@ -120,6 +124,16 @@ Na janela, **Arquivo → Novo a partir de modelo…** faz o mesmo, e **Arquivo �
 ## Documentação completa
 
 O [guia do usuário](https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md) cobre todo o resto: seções dentro dos arquivos `.md`, dados em `.json`, grupos de fotos no modelo, tabelas prontas, numeração de tabelas e figuras, pós-edição, configurações, modelos compartilhados e a lista completa de filtros e funções.
+
+Para usar o laudo dentro de outro programa Python (gerar laudos, manipular legendas das fotos), veja [laudo como biblioteca](https://github.com/renatormc/python-laudo/blob/main/docs/library.md):
+
+```python
+from laudo import Project
+
+proj = Project("meu_laudo")
+proj.set_caption("sala", "Vista geral da sala")
+proj.generate()          # gera o .docx
+```
 
 ## Licença
 

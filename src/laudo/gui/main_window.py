@@ -762,11 +762,11 @@ class MainWindow(QMainWindow):
         generated: list[Path] = []
 
         def task() -> str:
-            from .. import convert
+            from ..core import gen_laudo
             from ..config import default_output
 
             output = default_output(folder, pdf)
-            result = convert(folder, output, pos_edit=pos_edit)
+            result = gen_laudo(folder, output, pos_edit=pos_edit)
             generated.append(result)
             if pos_edit:
                 return f"Gerado (pós-edição, referências não numeradas): {result}"
@@ -1126,84 +1126,40 @@ class MainWindow(QMainWindow):
         reply({"ok": True, "file": path.name})
 
     def _api_captions(self, params: dict[str, str], reply: Reply) -> None:
-        from .. import db, images
+        from .. import captions
 
         folder = self._api_folder()
-        fotos = images.fotos_dir(folder)
-        image_paths = images.list_images(folder)
-        infos = db.get_pic_infos(folder)
-        group_filter = params.get("group")
-        items: list[JsonDict] = []
-        for img in image_paths:
-            rel = img.relative_to(fotos).parent
-            group = "" if rel == Path(".") else rel.as_posix()
-            if group_filter is not None and group != group_filter.strip():
-                continue
-            info = infos.get(img.stem, db.PicInfo())
-            items.append({
-                "name": img.stem,
-                "group": group,
-                "label": info.label or db.DEFAULT_LABEL,
-                "caption": info.caption,
-                "file": img.relative_to(folder).as_posix(),
-            })
-        items.sort(key=lambda p: (str(p["group"]), str(p["name"])))
+        items: list[JsonDict] = [
+            {
+                "name": p.name,
+                "group": p.group,
+                "label": p.label,
+                "caption": p.caption,
+                "file": p.path.relative_to(folder).as_posix(),
+            }
+            for p in captions.list_photos(folder, params.get("group"))
+        ]
         modified_captions = self._caption_editor.modified_names() if self._caption_editor is not None else []
         reply({"ok": True, "captions": items, "modified_captions": modified_captions})
 
     def _api_caption(self, params: dict[str, str], reply: Reply) -> None:
-        from .. import db, images
+        from .. import captions
 
         folder = self._api_folder()
-        image_paths = images.list_images(folder)
-        if not image_paths:
-            raise LaudoError("A pasta fotos/ não existe ou não contém imagens.")
-        valid_names = {img.stem for img in image_paths}
-        exts = {img.suffix.lower() for img in image_paths}
-
-        def resolve_name(raw_name: str) -> str:
-            candidate = raw_name.strip()
-            if not candidate:
-                raise LaudoError("Informe name (nome da foto sem extensão, ex.: sala).")
-            if candidate in valid_names:
-                return candidate
-            p = Path(candidate)
-            if p.suffix.lower() in exts and p.stem in valid_names:
-                return p.stem
-            names = sorted(valid_names)
-            shown = ", ".join(names[:15])
-            more = f" (e mais {len(names) - 15})" if len(names) > 15 else ""
-            raise LaudoError(f"Foto '{candidate}' não encontrada em fotos/. Disponíveis: {shown}{more}.")
-
         items = _parse_caption_params(params)
-        working = dict(db.get_pic_infos(folder))
-        ordered_names: list[str] = []
-        for raw_name, cap, lbl in items:
-            name = resolve_name(raw_name)
-            cur = working.get(name, db.PicInfo())
-            new_cap = " ".join(cap.splitlines()).strip() if cap is not None else cur.caption
-            new_lbl = db.normalize_label(lbl) if lbl is not None else db.normalize_label(cur.label)
-            working[name] = db.PicInfo(new_cap, new_lbl)
-            if name not in ordered_names:
-                ordered_names.append(name)
-
-        updates = [(name, working[name]) for name in ordered_names]
-        db.set_pic_infos(updates, folder)
+        updated = captions.set_captions(
+            folder, [(name, captions.CaptionUpdate(cap, lbl)) for name, cap, lbl in items]
+        )
+        ordered_names = [p.name for p in updated]
         if self._caption_editor is not None:
             self._caption_editor.reload_from_db(names=set(ordered_names))
 
-        summary_lines = [
-            f"  • {name} ({info.label or db.DEFAULT_LABEL}): {info.caption or '(vazia)'}"
-            for name, info in updates
-        ]
+        summary_lines = [f"  • {p.name} ({p.label}): {p.caption or '(vazia)'}" for p in updated]
         self.output.appendPlainText("[Agente de IA] Legendas atualizadas:\n" + "\n".join(summary_lines))
         self.status_label.setText("Legendas alteradas pelo agente de IA: " + ", ".join(ordered_names))
         reply({
             "ok": True,
-            "updated": [
-                {"name": name, "label": info.label or db.DEFAULT_LABEL, "caption": info.caption}
-                for name, info in updates
-            ],
+            "updated": [{"name": p.name, "label": p.label, "caption": p.caption} for p in updated],
         })
 
     def _api_message(self, params: dict[str, str], reply: Reply) -> None:
