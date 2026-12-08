@@ -14,12 +14,6 @@ switch ($command) {
     "sync" {
         uv sync
     }
-    "publish" {
-        Write-Host "Building package..."
-        uv build
-        Write-Host "Publishing to PyPI..."
-        uv publish $rest
-    }
     "copy-libs" {
         rclone sync "$SRCDIR/odttpl/src/odttpl" "$PROJECT_ROOT/src/laudo/odttpl"
     }
@@ -29,7 +23,6 @@ switch ($command) {
         Write-Host "Commands:"
         Write-Host "  test         Run tests (passes extra args to pytest)"
         Write-Host "  sync         Sync dependencies"
-        Write-Host "  publish      Upload to PyPI"
         Write-Host "  run [args]   Run laudo CLI"
         exit 1
     }

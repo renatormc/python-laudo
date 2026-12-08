@@ -211,16 +211,4 @@ laudo [command] [options]
 
 ## Publishing to PyPI
 
-1. Create an API token at https://pypi.org/manage/account/token/
-2. Set it permanently on Windows (run once in PowerShell):
-
-```powershell
-[System.Environment]::SetEnvironmentVariable("UV_PUBLISH_TOKEN", "pypi-...", "User")
-```
-
-Replace `pypi-...` with your actual token. Restart PowerShell afterwards.
-To publish, run:
-
-```powershell
-.\dev.ps1 publish
-```
+Done by GitHub Actions (`.github/workflows/publish.yml`, PyPI trusted publishing, no token): bump `version` in `pyproject.toml`, commit, then push a tag `v<version>` (e.g. `git tag v0.3.0 && git push origin v0.3.0`). The workflow fails if the tag does not match the project version. There is no local publish command.
