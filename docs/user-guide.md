@@ -22,7 +22,7 @@ Para usar o laudo dentro de outro programa Python, veja [laudo como biblioteca](
 
 ## Como funciona
 
-1. O laudo lê o arquivo `.lau` (variáveis, textos `.md` e legendas) e as fotos, da pasta `fotos/` ou de dentro do próprio `.lau`.
+1. O laudo lê o arquivo `.lau` (variáveis, textos `.md` e legendas) e as fotos, de dentro do próprio `.lau` ou da pasta `fotos/`.
 2. Preenche um modelo do Word (`template.docx`) com esse conteúdo.
 3. Numera as fotos e as referências (`Foto 1`, `Foto 2`…).
 4. Salva o `laudo.docx`, ou o `laudo.pdf` (o PDF precisa do LibreOffice). O nome do arquivo pode ser mudado nas [Configurações](#configurações).
@@ -31,23 +31,23 @@ Para usar o laudo dentro de outro programa Python, veja [laudo como biblioteca](
 
 ```
 meu_caso/
-├── caso.lau             # tudo do laudo (as fotos podem ficar dentro ou fora):
-│   ├── template.docx    #   modelo do Word (veja "Modelos")
-│   ├── tabelas.docx     #   (opcional) tabelas prontas, inseridas com table(nome)
-│   ├── variaveis.json   #   variáveis: nome, tipo e valor
-│   ├── laudo.md         #   um ou mais textos .md
-│   ├── dados.json       #   (opcional) dados estruturados
-│   └── laudo/           #   legendas das fotos, modelo escolhido e outros dados do programa
-└── fotos/               # fotos; subpastas viram grupos
-    ├── porta.jpg
-    └── local/
-        ├── sala.jpg
-        └── cozinha.jpg
+└── caso.lau             # tudo do laudo:
+    ├── template.docx    #   modelo do Word (veja "Modelos")
+    ├── tabelas.docx     #   (opcional) tabelas prontas, inseridas com table(nome)
+    ├── variaveis.json   #   variáveis: nome, tipo e valor
+    ├── laudo.md         #   um ou mais textos .md
+    ├── dados.json       #   (opcional) dados estruturados
+    ├── laudo/           #   legendas das fotos, modelo escolhido e outros dados do programa
+    └── fotos/           #   fotos; subpastas viram grupos (também pode ficar fora, ao lado do .lau)
+        ├── porta.jpg
+        └── local/
+            ├── sala.jpg
+            └── cozinha.jpg
 ```
 
 - O arquivo **`.lau`** é o laudo. A janela cria e atualiza esse arquivo; você não precisa compactar nem extrair nada. Ele é um zip comum com outra extensão: para olhar dentro, abra-o num programa de zip. Se você mesmo montar o zip, deixe os arquivos na raiz, numa pasta `context/` ou todos numa única pasta; ao salvar, o laudo os põe na raiz.
-- As **fotos** ficam na pasta `fotos/`, **ao lado** do `.lau`; para levar o laudo a outro computador, copie os dois. Se preferir um arquivo só, [ponha as fotos dentro do `.lau`](#fotos-dentro-ou-fora-do-lau).
-- Uma pasta pode ter mais de um `.lau`. Eles usam as mesmas fotos, mas cada um tem seus textos e suas legendas. Nesse caso, use `{arquivo}` no [nome do arquivo gerado](#configurações), para um laudo não sobrescrever o outro.
+- As **fotos** ficam **dentro** do `.lau`; para levar o laudo a outro computador, basta copiar esse arquivo. Se preferir, [mova as fotos para uma pasta `fotos/`](#fotos-dentro-ou-fora-do-lau) ao lado dele; nesse caso, copie os dois.
+- Uma pasta pode ter mais de um `.lau`. Cada um tem seus textos, suas legendas e suas fotos; para usarem as mesmas fotos, deixe-as na pasta `fotos/`. Nesse caso, use `{arquivo}` no [nome do arquivo gerado](#configurações), para um laudo não sobrescrever o outro.
 - Para editar o template e as tabelas, use **Template** e **Tabelas**. O Word/LibreOffice abre uma cópia que fica dentro de `.laudo/`, e cada vez que você salva nele o laudo leva a alteração para o `.lau`. Se a janela do laudo estiver fechada, isso acontece na próxima vez que você abrir ou gerar o laudo; por isso, faça-o antes de enviar o `.lau` a alguém.
 - Para começar com um template pronto, use **Laudo → Importar template…** e escolha o `.docx` (com qualquer nome): uma cópia dele vai para dentro do `.lau`. Também dá para colocar um `template.docx` na pasta do `.lau`: ele é usado dali enquanto não houver um dentro do arquivo, e passa para dentro quando você clica em **Template**.
 - Outros documentos `.docx` (inseridos com `subdoc`) ficam **fora** do `.lau`, na mesma pasta.
@@ -61,13 +61,14 @@ Antes do `.lau`, o laudo era uma pasta com os arquivos soltos (ou em `context/`)
 
 - Um `.docx` que esteja aberto no Word/LibreOffice nessa hora continua solto, e o laudo segue usando-o; feche-o e clique em **Template** (ou **Tabelas**) para incluí-lo.
 - Depois que o `.lau` existe, só ele vale: um `.md` solto na pasta é ignorado, e também um `template.docx`, `tabelas.docx` ou `.json`, se já houver um com o mesmo nome dentro dele. Para incluir ou trocar um arquivo, coloque-o na pasta e execute `laudo pack` (o que já houver com o mesmo nome é **substituído**).
+- Se houver fotos na pasta `fotos/`, a janela pergunta se deve movê-las para dentro do `.lau`. O `laudo pack` não mexe nelas; para movê-las, execute depois `laudo photos import`.
 - O `laudo gen` gera o laudo de uma pasta antiga sem convertê-la.
 
 Versões anteriores do laudo não abrem arquivos `.lau`. Se outras pessoas trabalham nos mesmos laudos, atualizem todas.
 
 ## Janela principal
 
-Abra um laudo com dois cliques no arquivo `.lau` (depois da [integração com o sistema](#integração-com-o-sistema)), em **Arquivo → Abrir laudo…** (Ctrl+O), em **Arquivo → Abrir recentes** (os últimos 10 laudos abertos; **Limpar lista** esvazia a lista, sem apagar nenhum laudo) ou com `laudo gui caso.lau`. Para começar um laudo, use **Arquivo → Novo laudo…** (Ctrl+Shift+N) e escolha onde salvar o `.lau`.
+Abra um laudo com dois cliques no arquivo `.lau` (depois da [integração com o sistema](#integração-com-o-sistema)), em **Arquivo → Abrir laudo…** (Ctrl+O), em **Arquivo → Abrir recentes** (os últimos 10 laudos abertos; **Limpar lista** esvazia a lista, sem apagar nenhum laudo) ou com `laudo gui caso.lau`. Para começar um laudo, use **Arquivo → Novo laudo…** (Ctrl+Shift+N) e escolha onde salvar o `.lau`. Se já houver ali uma pasta `fotos/` com fotos, o laudo pergunta se deve movê-las para dentro do arquivo.
 
 O comando `laudo` dentro de uma pasta abre o `.lau` que estiver ali; se houver mais de um, o laudo pergunta qual.
 
@@ -110,7 +111,7 @@ Barra de ferramentas (também no menu **Laudo**). Numa janela estreita, os botõ
 
 No menu **Laudo**, **Importar template…** copia um `.docx` do computador para dentro do `.lau`, como o template do laudo. Se o laudo já tiver um, a janela pergunta antes de substituí-lo. O arquivo original não é alterado, e a partir daí o template do laudo vale no lugar do modelo compartilhado. Se o template atual estiver aberto no Word/LibreOffice, feche-o antes.
 
-No menu **Arquivo** também ficam **Novo a partir de modelo…** e **Salvar como modelo…** (veja [Modelos compartilhados](#modelos-compartilhados)).
+No menu **Arquivo**, **Abrir pasta do laudo** abre no gerenciador de arquivos a pasta onde está o `.lau` (com os documentos gerados e, se houver, a pasta `fotos/`). Ali também ficam **Novo a partir de modelo…** e **Salvar como modelo…** (veja [Modelos compartilhados](#modelos-compartilhados)).
 
 No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado, a opção **Abrir laudo após gerar**, o tema (claro ou escuro), a fonte do editor de textos e a ferramenta de IA (veja [Configurações](#configurações)).
 
@@ -153,10 +154,12 @@ Diferente das legendas, essas operações mudam as fotos **na hora**. O laudo at
 
 ### Fotos dentro ou fora do `.lau`
 
-As fotos de um laudo ficam num lugar só, à sua escolha: na pasta `fotos/`, ao lado do `.lau`, ou dentro do próprio arquivo. O botão embaixo, à esquerda, mostra onde elas estão e permite trocar. Ao trocar, o laudo **move** as fotos, com os grupos, de um lugar para o outro.
+As fotos de um laudo ficam num lugar só, à sua escolha: dentro do próprio `.lau` ou na pasta `fotos/`, ao lado dele. O botão embaixo, à esquerda, mostra onde elas estão e permite trocar. Ao trocar, o laudo **move** as fotos, com os grupos, de um lugar para o outro.
 
-- **Na pasta fotos/** (padrão): dá para mexer nas fotos com outros programas, e vários `.lau` podem usar a mesma pasta.
-- **Dentro do arquivo .lau**: um único arquivo para guardar ou enviar. Para pôr fotos novas, use **Adicionar…**. O arquivo cresce o tamanho das fotos, e salvar fica um pouco mais lento quando há centenas de MB.
+- **Dentro do arquivo .lau** (padrão): um único arquivo para guardar ou enviar. Para pôr fotos novas, use **Adicionar…**. O arquivo cresce o tamanho das fotos, e salvar fica um pouco mais lento quando há centenas de MB.
+- **Na pasta fotos/**: dá para mexer nas fotos com outros programas, e vários `.lau` podem usar a mesma pasta.
+
+Laudos que já usam a pasta `fotos/` continuam com ela até você trocar. Da mesma forma, um laudo ainda sem fotos usa a pasta `fotos/` se você criar uma ao lado dele. Depois que há fotos dentro do `.lau`, só elas valem: o que estiver na pasta é ignorado.
 
 O laudo só apaga as fotos do lugar antigo depois de conferir que chegaram inteiras ao novo. Casos especiais:
 
@@ -265,7 +268,7 @@ você pode escrever `{% for p in pessoas %}{{ p.nome }}{% endfor %}` no modelo.
 
 ## Fotos
 
-Coloque as imagens (`.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.webp`) em `fotos/`, ou use **Adicionar…** no [editor de imagens](#editor-de-imagens). Subpastas viram **grupos**: as fotos de `fotos/local/` pertencem ao grupo `local`.
+Coloque as imagens (`.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.webp`) no laudo com **Adicionar…**, no [editor de imagens](#editor-de-imagens). Elas ficam na `fotos/` de dentro do `.lau` (ou na pasta `fotos/` ao lado dele, [se você preferir](#fotos-dentro-ou-fora-do-lau)). Subpastas viram **grupos**: as fotos de `fotos/local/` pertencem ao grupo `local`.
 
 O **nome** de uma foto é o nome do arquivo sem a extensão: `fotos/local/sala.jpg` → `sala`. Os nomes precisam ser únicos, mesmo entre subpastas diferentes.
 
@@ -540,7 +543,7 @@ Numa pasta nova e vazia, `laudo init local-de-crime` cria o `<nome da pasta>.lau
 Na janela:
 
 - **Arquivo → Novo a partir de modelo…** faz o mesmo no laudo aberto. Se algum arquivo já existir na pasta, o laudo pergunta se deve substituí-lo ou mantê-lo (copiando só os que faltam).
-- **Arquivo → Salvar como modelo…** copia os textos e as variáveis do laudo aberto para `<pasta de modelos>/<modelo>/<modelo>.lau` (se o modelo ainda tem arquivos soltos, eles continuam soltos, para quem usa uma versão anterior do laudo). Escolha um modelo da lista ou digite um nome novo (a pasta é criada). Antes de copiar, o laudo mostra os arquivos e quais serão substituídos. Arquivos que já estão no modelo e não existem no laudo não são apagados.
+- **Arquivo → Salvar como modelo…** copia os textos e as variáveis do laudo aberto para `<pasta de modelos>/<modelo>/<modelo>.lau` (se o modelo ainda tem arquivos soltos, eles continuam soltos, para quem usa uma versão anterior do laudo). Escolha um modelo da lista ou digite um nome novo (a pasta é criada); com a pasta de modelos ainda vazia, basta digitar o nome do primeiro. Antes de copiar, o laudo mostra os arquivos e quais serão substituídos. Arquivos que já estão no modelo e não existem no laudo não são apagados.
 
 ### Subdocumentos (`subdoc`)
 
@@ -723,8 +726,8 @@ Tudo abre a janela sem terminal. Se você reinstalar o laudo em outro lugar, exe
 
 | Mensagem | O que fazer |
 |---|---|
-| `Imagem 'x' … não encontrada na pasta fotos/` | confira o nome em `image(x)` com os nomes dos arquivos (a mensagem lista os disponíveis) |
-| `Grupo de imagens 'x' … não encontrado` | crie `fotos/x/` com fotos, ou corrija o nome do grupo |
+| `Imagem 'x' … não encontrada nas fotos do laudo` | confira o nome em `image(x)` com os nomes dos arquivos (a mensagem lista os disponíveis) |
+| `Grupo de imagens 'x' … não encontrado` | crie o grupo `x` no editor de imagens e ponha fotos nele, ou corrija o nome do grupo |
 | `Tabela 'x' … não encontrada` | confira o **Título** da tabela no `tabelas.docx` (Propriedades da Tabela → Texto Alt); a mensagem lista os títulos existentes |
 | `tabelas.docx não encontrado` | clique em **Tabelas** para criá-lo, ou coloque um `tabelas.docx` na pasta do `.lau` |
 | `Uso inválido de image/image_group na linha …` | deixe o comando sozinho na linha, com o número de colunas no `image_group` |

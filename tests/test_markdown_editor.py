@@ -175,7 +175,7 @@ def test_insert_menus_placeholders(edit):
     menu = QMenu()
     edit.add_insert_menus(menu)
     actions = _actions(menu)
-    assert not actions["Inserir &imagem > nenhuma foto em fotos/"].isEnabled()
+    assert not actions["Inserir &imagem > nenhuma foto no laudo"].isEnabled()
     assert not actions["Inserir &variável > nenhuma variável no laudo"].isEnabled()
 
 

@@ -25,8 +25,8 @@ def _root(folder: Path | None) -> Path:
 
 
 def fotos_dir(folder: Path | None = None) -> Path:
-    """Folder with the photos of the project: ``fotos/`` next to the ``.lau`` file, or a temporary copy
-    of the ones inside it (see ``LauFile.photos_dir``)."""
+    """Folder with the photos of the project: a temporary copy of the ones inside the ``.lau`` file,
+    or the ``fotos/`` next to it (see ``LauFile.photos_dir``)."""
     project = folder if folder is not None else Path.cwd()
     if not is_lau(project) and len(find_lau_files(project)) > 1:
         return project / "fotos"  # which file is not known, but they share the folder

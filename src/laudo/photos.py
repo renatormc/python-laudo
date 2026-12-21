@@ -5,7 +5,8 @@ its folder (``image_group(local, 2)``), so renaming also updates the captions an
 ``.lau`` file that shares the folder. References written in the ``template.docx`` are not touched.
 Everything is validated first; a failure in the middle puts the files back.
 
-The photos may also be inside the ``.lau`` file (``import_photos``, ``export_photos``). Then the paths
+The photos are inside the ``.lau`` file, unless there is a ``fotos/`` folder in use next to it
+(``import_photos``, ``export_photos``). When they are inside, the paths
 given and returned here are those of its working copy, and every change is saved to the file.
 """
 
@@ -21,7 +22,17 @@ from . import db
 from .core import IMAGE_GROUP_RE, IMAGE_RE
 from .errors import LaudoError
 from .images import fotos_dir, is_image, list_images
-from .lau_file import CAPTIONS_ENTRY, LauFile, dump_captions, file_crc, find_lau_files, project_dir, sync_to_disk, write_lock
+from .lau_file import (
+    CAPTIONS_ENTRY,
+    PHOTOS_MARKER,
+    LauFile,
+    dump_captions,
+    file_crc,
+    find_lau_files,
+    project_dir,
+    sync_to_disk,
+    write_lock,
+)
 
 _REFERENCE_RE = re.compile(r"\$\{(?:([^{}|\n]*)\|)?([^{}|\n]*)\}")
 # File systems forbid some; the others would end the name in image(...), image_group(...) and ${...}.
@@ -107,6 +118,15 @@ def _inside(project: Path) -> LauFile | None:
         return None
     store = LauFile(project)
     return store if store.has_photos_inside() else None
+
+
+def _ensure_file(project: Path) -> None:
+    """Create the ``.lau`` file that will hold the photos, unless the project uses a ``fotos/`` folder."""
+    if project.is_dir() and len(find_lau_files(project)) > 1:
+        return
+    store = LauFile(project)
+    if not store.is_packed and not store.outside_photos_dir.is_dir():
+        store.update({})
 
 
 def _projects(project: Path) -> list[LauFile]:
@@ -238,6 +258,7 @@ def create_group(project: Path, group: str) -> None:
     error = group_name_error(group)
     if error:
         raise LaudoError(error)
+    _ensure_file(project)
     path = fotos_dir(project) / group
     if path.exists():
         raise LaudoError(f"Já existe o grupo {group!r}.")
@@ -311,6 +332,7 @@ def add_photos(project: Path, files: Iterable[Path], group: str = "") -> list[Pa
     if error:
         raise LaudoError(error)
     with write_lock:
+        _ensure_file(project)
         folder = fotos_dir(project) / group
         folder.mkdir(parents=True, exist_ok=True)
         taken = {p.stem.casefold() for p in list_images(project)}
@@ -374,6 +396,9 @@ def import_photos(project: Path) -> list[Path]:
     store = LauFile(project)
     with write_lock:
         fotos = store.outside_photos_dir
+        if store.has_photos_inside() and store.read_internal(PHOTOS_MARKER) is None:
+            store.save_photos()  # inside by default: from now on, even if a fotos/ folder appears
+            return []
         images = [] if store.has_photos_inside() else list_images(store.path)
         entries: dict[str, Path | None] = {f"{g}/": None for g in list_groups(store.path)}
         entries |= {p.relative_to(fotos).as_posix(): p for p in images}

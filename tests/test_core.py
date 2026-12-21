@@ -122,7 +122,7 @@ def test_pics_require_missing_gives_clear_error():
         pics.require("loc")
     with pytest.raises(ImageNotFoundError, match="Grupo de imagens 'x'.*Grupos disponíveis: g"):
         pics.require_group("x")
-    with pytest.raises(ImageNotFoundError, match="fotos/ não existe"):
+    with pytest.raises(ImageNotFoundError, match="não tem nenhuma foto"):
         PicsContext([]).require("loc")
 
 

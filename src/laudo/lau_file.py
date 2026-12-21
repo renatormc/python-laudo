@@ -4,8 +4,8 @@ Entries: the texts (``.md``), ``variaveis.json`` (variables), other ``.json`` da
 ``tabelas.docx`` and, under ``laudo/``, the photo captions and the name of the shared model. A
 folder may hold several ``.lau`` files.
 
-The photos are in ``fotos/``: the folder next to the ``.lau`` file, or, when the user chooses so
-(``PHOTOS_MARKER``), entries of the archive. ``photos_dir()`` hides the difference: for photos inside,
+The photos are in ``fotos/``: entries of the archive (the default; ``PHOTOS_MARKER`` once there are
+any), or the folder next to the ``.lau`` file, when there is one and no marker. ``photos_dir()`` hides the difference: for photos inside,
 it is a temporary copy, kept up to date with the archive, and ``save_photos()`` writes it back.
 Photos are streamed, never part of the entries in memory.
 
@@ -613,10 +613,8 @@ class LauFile:
             try:
                 with zipfile.ZipFile(self.path) as zf:
                     infos = self._photo_infos(zf)
-                    # A file zipped by hand has no marker: its photos are used when there are no others.
-                    copy.inside = PHOTOS_MARKER in zf.namelist() or (
-                        not outside and any(not n.endswith("/") for n in infos)
-                    )
+                    # Without the marker (new file, or zipped by hand) a fotos/ folder next to it is used.
+                    copy.inside = PHOTOS_MARKER in zf.namelist() or not outside
                     if copy.inside:
                         self._extract_photos(zf, infos, copy)
             except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError) as e:

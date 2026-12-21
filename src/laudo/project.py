@@ -20,7 +20,7 @@ def _file_name(name: str) -> str:
 
 class Project:
     """A laudo: a ``.lau`` file (texts, variables, captions, template and tables) and its photos,
-    in the ``fotos/`` next to it or inside it.
+    inside it or in the ``fotos/`` next to it.
 
     ``source`` is the ``.lau`` file (created on the first write when it does not exist) or a folder
     with a single one.

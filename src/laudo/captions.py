@@ -1,7 +1,7 @@
 """Public API to read and edit the captions and labels of a project's photos.
 
 Every function takes the project first: its ``.lau`` file, or a folder with a single one. Photos
-are the images inside ``fotos/``, next to the ``.lau`` file (recursively); a photo is identified by its *name*, the file
+are the images of ``fotos/``, inside the ``.lau`` file or next to it (recursively); a photo is identified by its *name*, the file
 name without extension (``fotos/local/sala.jpg`` → ``"sala"``), which is also
 the name used in ``image(sala)`` and ``${sala}``. Names given with the image's
 extension (``"sala.jpg"``) are accepted too.
@@ -123,10 +123,10 @@ def list_groups(folder: str | Path) -> list[str]:
 def _not_found(name: str, names: Iterable[str]) -> ImageNotFoundError:
     ordered = sorted(names)
     if not ordered:
-        return ImageNotFoundError("A pasta fotos/ não existe ou não contém imagens.")
+        return ImageNotFoundError("O laudo não tem nenhuma foto.")
     shown = ", ".join(ordered[:15])
     more = f" (e mais {len(ordered) - 15})" if len(ordered) > 15 else ""
-    return ImageNotFoundError(f"Foto '{name}' não encontrada em fotos/. Disponíveis: {shown}{more}.")
+    return ImageNotFoundError(f"Foto '{name}' não encontrada no laudo. Disponíveis: {shown}{more}.")
 
 
 def _resolve(name: str, photos: Mapping[str, Photo]) -> str:

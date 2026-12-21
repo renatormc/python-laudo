@@ -348,6 +348,8 @@ def test_window_opens_lau_files(tmp_path: Path, qapp, monkeypatch: pytest.Monkey
         assert window._project_path == case / "a.lau" and window.editor.isEnabled()
         assert [p.refname for p in window.editor.text_page.editor.sources.pics()] == ["sala"]
         assert "a.lau" in window.windowTitle()
+        assert "Movê-las" in asked[-1] and LauFile(case / "a.lau").has_photos_inside()
+        assert not (case / "fotos").exists()
         window._on_new_lau()  # never overwrites
         assert "Já existe" in errors.pop()
 
@@ -370,8 +372,11 @@ def test_window_opens_lau_files(tmp_path: Path, qapp, monkeypatch: pytest.Monkey
         old = tmp_path / "antigo"
         old.mkdir()
         (old / "laudo.md").write_text("texto", encoding="utf-8")
+        (old / "fotos").mkdir()
+        Image.new("RGB", (10, 10)).save(old / "fotos" / "sala.png")
         window._open_path(old)
-        assert "formato antigo" in asked[-1]
+        assert "formato antigo" in asked[-2] and "Movê-las" in asked[-1]
+        assert LauFile(old / "antigo.lau").has_photos_inside() and not (old / "fotos").exists()
         assert window._project_path == old / "antigo.lau" and window.editor.text_names() == ["laudo.md"]
         assert not (old / "laudo.md").exists()
 
@@ -593,3 +598,50 @@ def test_gui_edit_template_offers_to_add_a_missing_one(tmp_path: Path, qapp, mon
     path = store.document_path("template.docx")
     assert path is not None and Document(str(path)).paragraphs[0].text == "importado"
     assert opened.pop() == store.documents_dir / "template.docx"
+
+
+def test_gui_save_first_model(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With an empty templates folder, the name of the first model can be typed."""
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+
+    models = tmp_path / "modelos"
+    models.mkdir()
+    save_config(Config(templates_folder=str(models)))
+    store = LauFile(tmp_path / "caso.lau")
+    store.update({"a.md": "x"})
+    offered: list[list[str]] = []
+    told: list[str] = []
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a: offered.append(list(a[3])) or ("local", True))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: told.append(a[2]))
+    window = MainWindow(store.path)
+    try:
+        window._on_new_from_model()  # nothing to choose from
+        assert offered == [] and "não tem nenhum modelo" in told.pop()
+        window._on_save_as_model()
+        assert offered == [[]] and "atualizado" in told.pop()
+        assert model_text_names("local") == ["a.md"]
+    finally:
+        window.agent_api.stop()
+        window.close()
+
+
+def test_gui_open_folder(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+
+    from laudo.gui.main_window import MainWindow
+
+    store = LauFile(tmp_path / "caso.lau")
+    store.create()
+    opened: list[Path] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(Path(QUrl.toLocalFile(url))) or True)
+    window = MainWindow(store.path)
+    try:
+        window.open_folder_action.trigger()
+        assert opened == [tmp_path]
+    finally:
+        window.agent_api.stop()
+        window.close()

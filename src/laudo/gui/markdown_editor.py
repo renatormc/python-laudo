@@ -143,7 +143,7 @@ class MarkdownEdit(QPlainTextEdit):
 
     def _pics_menu(self, menu: QMenu, pics: list[PicItem], insert: Callable[[PicItem], None]) -> None:
         if not pics:
-            _placeholder(menu, "nenhuma foto em fotos/")
+            _placeholder(menu, "nenhuma foto no laudo")
             return
         submenus: dict[str, QMenu] = {}
         for pic in pics:
@@ -163,7 +163,7 @@ class MarkdownEdit(QPlainTextEdit):
             if pic.group:
                 counts[pic.group] = counts.get(pic.group, 0) + 1
         if not counts:
-            _placeholder(menu, "nenhum grupo (subpasta de fotos/)")
+            _placeholder(menu, "nenhum grupo de fotos")
             return
         for group, count in counts.items():
             action = menu.addAction(f"{group} ({count} foto{'s' if count > 1 else ''})")

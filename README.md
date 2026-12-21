@@ -22,18 +22,12 @@ Para atualizar depois: `pipx upgrade laudo`
 
 1. Abra o programa (comando `laudo`, ou o atalho **Laudo** no menu do sistema) e crie o laudo em **Arquivo → Novo laudo…**. Ele é um único arquivo, com a extensão `.lau`.
 
-2. Coloque as fotos numa pasta `fotos/`, ao lado do arquivo:
+2. Clique em **Imagens → Adicionar…** e escolha as fotos. Elas ficam guardadas dentro do `.lau`, junto com os textos, as variáveis, as legendas, o template e as tabelas.
 
-   ```
-   meu_caso/
-   ├── caso.lau     # textos, variáveis, legendas, template e tabelas
-   └── fotos/       # as suas fotos
-   ```
-
-   Se você já tem um `template.docx`, importe-o em **Laudo → Importar template…** (ou coloque-o nessa pasta).
+   Se você já tem um `template.docx`, importe-o em **Laudo → Importar template…**.
 
 3. Na janela, à esquerda, aparecem **Variáveis** (nome, tipo e valor de cada uma) e cada texto do laudo, todos guardados no `.lau`. Edite e salve com Ctrl+S; o **+** cria um texto novo. No texto, o clique com o botão direito insere fotos (`image`, `image_group`), tabelas, citações de fotos, variáveis e formatação.
-   - **Imagens** — escreva as legendas das fotos, renomeie várias de uma vez e organize-as em grupos. Ali você também pode mover as fotos para dentro do `.lau`, para ter um arquivo só.
+   - **Imagens** — escreva as legendas das fotos, renomeie várias de uma vez e organize-as em grupos. Se preferir, ali você também pode mover as fotos para uma pasta `fotos/`, fora do `.lau`.
    - **Gerar laudo** — cria o `laudo.docx` (marque **PDF** para gerar `laudo.pdf`).
    - **Template** / **Tabelas** — abrem o `template.docx` e o `tabelas.docx` no Word/LibreOffice; o que você salvar volta para o `.lau` (se o `tabelas.docx` não existir, ele é criado com os estilos do template).
 
@@ -59,14 +53,14 @@ Cadastre-as no item **Variáveis** da janela, com nome, tipo (texto, número, si
 
 ### Fotos
 
-Coloque as fotos em `fotos/`. Subpastas viram grupos (por exemplo, `fotos/local/`).
+Adicione as fotos em **Imagens → Adicionar…** e organize-as em grupos (por exemplo, `local`).
 
 Dentro do texto:
 
 | Você escreve | Resultado |
 |---|---|
 | `image(foto1)` | insere a foto `foto1.jpg` com a legenda |
-| `image_group(local, 3)` | insere todas as fotos de `fotos/local/`, 3 por linha (qualquer número de colunas funciona) |
+| `image_group(local, 3)` | insere todas as fotos do grupo `local`, 3 por linha (qualquer número de colunas funciona) |
 | `${foto1}` | o número dessa foto, ex.: "Conforme Foto ${foto1}" → "Conforme Foto 3" |
 
 - Escreva `image(...)` e `image_group(...)` **sozinhos na linha** (caso contrário, a geração para e mostra a linha a corrigir).

@@ -121,7 +121,7 @@ class PicsContext:
         pic = self.pics_map.get(refname)
         if pic is None:
             raise ImageNotFoundError(
-                f"Imagem '{refname}' usada em image({refname}) não encontrada na pasta fotos/. "
+                f"Imagem '{refname}' usada em image({refname}) não encontrada nas fotos do laudo. "
                 f"{self._available_hint()}"
             )
         return pic
@@ -131,16 +131,16 @@ class PicsContext:
         pics = self.group(name)
         if not pics:
             groups = sorted({p["group"] for p in self.pics if p["group"]})
-            hint = f"Grupos disponíveis: {', '.join(groups)}." if groups else "Nenhuma subpasta com imagens em fotos/."
+            hint = f"Grupos disponíveis: {', '.join(groups)}." if groups else "O laudo não tem nenhum grupo com fotos."
             raise ImageNotFoundError(
                 f"Grupo de imagens '{name}' usado em image_group({name}, ...) não encontrado "
-                f"(esperado: fotos/{name}/ com imagens). {hint}"
+                f"(esperado: um grupo {name} com fotos). {hint}"
             )
         return pics
 
     def _available_hint(self) -> str:
         if not self.pics:
-            return "A pasta fotos/ não existe ou não contém imagens."
+            return "O laudo não tem nenhuma foto."
         names = [p["refname"] for p in self.pics]
         shown = ", ".join(names[:15])
         more = f" (e mais {len(names) - 15})" if len(names) > 15 else ""

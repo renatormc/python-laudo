@@ -31,10 +31,12 @@ from PySide6.QtWidgets import (
 
 from typing import TYPE_CHECKING
 
+from .. import photos
 from ..ai import SessionCheck
 from ..config import Config, config_path, default_compile_paths, load_config
 from ..errors import LaudoError, TemplateNotFoundError
-from ..lau_file import LAU_SUFFIX, TEMPLATE_DOCX, LauFile, display_name, find_lau_files, is_lau
+from ..lau_file import LAU_SUFFIX, TEMPLATE_DOCX, LauFile, display_name, find_lau_files, is_lau, project_dir
+from ..images import list_images
 from ..globals.table_func import TABLES_FILENAME, create_tables_file
 from ..project_files import (
     copy_model_to_project,
@@ -293,9 +295,11 @@ class MainWindow(QMainWindow):
         self.new_action = a("&Novo texto…", self._on_new_text, shortcut=QKeySequence.StandardKey.New,
                             busy=True, tip="Cria um texto no laudo")
         self.new_lau_action = a("Novo &laudo…", self._on_new_lau, shortcut="Ctrl+Shift+N", busy=True,
-                                tip="Cria um arquivo .lau. As fotos ficam na pasta fotos/ ao lado dele")
+                                tip="Cria um arquivo .lau. As fotos ficam dentro dele")
         self.open_action = a("&Abrir laudo…", self._on_open, shortcut=QKeySequence.StandardKey.Open,
                              icon="folder", short="Abrir", busy=True, tip="Abre um arquivo .lau")
+        self.open_folder_action = a("Abrir &pasta do laudo", self._on_open_folder,
+                                    tip="Abre no gerenciador de arquivos a pasta onde está o arquivo .lau")
         self.import_action = a("&Converter pasta antiga…", self._on_import_folder, busy=True,
                                tip="Reúne num arquivo .lau os arquivos soltos de um laudo feito em versão anterior")
         self.save_action = a("&Salvar", self._on_save, shortcut=QKeySequence.StandardKey.Save,
@@ -348,7 +352,7 @@ class MainWindow(QMainWindow):
         self.recent_menu.setToolTipsVisible(True)
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
         self._busy_actions.append(self.recent_menu.menuAction())
-        file_menu.addAction(self.import_action)
+        file_menu.addActions([self.open_folder_action, self.import_action])
         file_menu.addSeparator()
         file_menu.addActions([self.new_action, self.save_action])
         file_menu.addSeparator()
@@ -438,7 +442,7 @@ class MainWindow(QMainWindow):
         """Shown while no laudo is open."""
         title = QLabel("Nenhum laudo aberto")
         theme.set_role(title, "title")
-        hint = QLabel("Abra um arquivo .lau ou crie um novo. As fotos ficam na pasta fotos/ ao lado dele ou dentro dele.")
+        hint = QLabel("Abra um arquivo .lau ou crie um novo. Para pôr fotos nele, use Imagens → Adicionar….")
         theme.set_role(hint, "muted")
         open_btn = QPushButton("Abrir laudo…")
         theme.set_role(open_btn, "primary")
@@ -536,7 +540,7 @@ class MainWindow(QMainWindow):
         if old:
             question = (
                 f"A pasta {path} tem um laudo no formato antigo (arquivos soltos).\n\nReunir tudo no arquivo "
-                f"{lau.path.name}? As fotos continuam em fotos/ e os arquivos soltos "
+                f"{lau.path.name}? Os arquivos soltos "
                 "são apagados depois de copiados para dentro dele."
             )
         else:
@@ -547,7 +551,41 @@ class MainWindow(QMainWindow):
             lau.pack_loose()
         else:
             lau.create()
+        self._offer_photos(lau.path)
         return lau.path
+
+    def _offer_photos(self, project: Path) -> None:
+        """New file next to a ``fotos/`` folder: offer to move the photos into it, their default place."""
+        title = "Fotos do laudo"
+        if photos.photos_inside(project):
+            return
+        count = len(list_images(project))
+        if not count:
+            return
+        others = photos.shares_folder(project)
+        question = (
+            f"A pasta fotos/ ao lado do {project.name} tem {count} foto(s).\n\n"
+            + (f"Copiá-las para dentro do laudo? A pasta será mantida, porque também é usada por {', '.join(others)}."
+               if others else "Movê-las para dentro do laudo? A pasta deixa de ser necessária.")
+            + "\n\nSe responder Não, o laudo usa as fotos da pasta. Dá para trocar depois, em Imagens."
+        )
+        if QMessageBox.question(self, title, question) != QMessageBox.StandardButton.Yes:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        error = ""
+        try:
+            failed = photos.import_photos(project)
+            if failed:
+                error = (
+                    "As fotos já estão no laudo, mas não foi possível apagar estas da pasta fotos/: "
+                    f"{', '.join(p.name for p in failed[:10])}. Pode apagá-las você mesmo."
+                )
+        except (LaudoError, OSError) as e:
+            error = f"Não foi possível mover as fotos: {e}"
+        finally:
+            QApplication.restoreOverrideCursor()
+        if error:
+            QMessageBox.warning(self, title, error)
 
     def _load(self, project: Path, select: str | None = None) -> None:
         try:
@@ -661,6 +699,7 @@ class MainWindow(QMainWindow):
         except (LaudoError, OSError) as e:
             QMessageBox.critical(self, "Novo laudo", str(e))
             return
+        self._offer_photos(path)
         self._load(path)
 
     def _on_import_folder(self) -> None:
@@ -669,6 +708,14 @@ class MainWindow(QMainWindow):
         path = QFileDialog.getExistingDirectory(self, "Converter pasta antiga", self._dialog_dir())
         if path:
             self._open_path(Path(path))
+
+    def _on_open_folder(self) -> None:
+        project = self._project()
+        if project is None:
+            return
+        folder = project_dir(project)
+        if not folder.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            QMessageBox.critical(self, "Abrir pasta do laudo", f"Não foi possível abrir:\n{folder}")
 
     def _on_save(self) -> None:
         self._save()
@@ -682,8 +729,12 @@ class MainWindow(QMainWindow):
         current = read_template_name(self._project_path) or "" if self._project_path is not None else ""
         if editable and current and current not in templates:
             templates.insert(0, current)
-        if not templates:
-            QMessageBox.information(self, title, "A pasta de modelos não tem nenhum modelo (subpasta).")
+        if not templates and not editable:  # when editable, the name of the first model can be typed
+            QMessageBox.information(
+                self, title,
+                "A pasta de modelos ainda não tem nenhum modelo (subpasta). Para criar um a partir de um laudo, "
+                "use Arquivo → Salvar como modelo….",
+            )
             return None
         index = templates.index(current) if current in templates else 0
         name, ok = QInputDialog.getItem(self, title, label, templates, index, editable)

@@ -284,3 +284,64 @@ def test_image_editor(lau: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert not photos.photos_inside(lau) and not messages
     assert editor.save_changes() == ["sala"] and db.get_caption("sala", lau) == "não salva"
     editor.close()
+
+
+def test_photos_are_inside_by_default(tmp_path: Path) -> None:
+    picture = _picture(tmp_path / "x" / "sala.png", "red")
+    new = LauFile(tmp_path / "caso" / "novo.lau")
+    new.folder.mkdir()
+    new.create()
+    assert photos.photos_inside(new.path) and list_images(new.path) == []
+    photos.add_photos(new.path, [picture], "local")
+    assert _entries(new.path) >= {"fotos/local/sala.png"} and not (new.folder / "fotos").exists()
+    # they stay the ones of the laudo when a fotos/ folder appears
+    _picture(new.folder / "fotos" / "outra.png", "blue")
+    assert [p.name for p in list_images(new.path)] == ["sala.png"]
+
+    # the .lau file does not exist yet
+    project = Project(tmp_path / "x" / "lib.lau")
+    project.add_photos([picture])
+    assert project.photos_inside and "fotos/sala.png" in _entries(tmp_path / "x" / "lib.lau")
+
+
+def test_existing_folder_is_still_used(tmp_path: Path) -> None:
+    _picture(tmp_path / "fotos" / "sala.png", "red")
+    store = LauFile(tmp_path / "caso.lau")
+    store.create()
+    assert not photos.photos_inside(store.path) and [p.name for p in list_images(store.path)] == ["sala.png"]
+    photos.add_photos(store.path, [_picture(tmp_path / "porta.png", "blue")])
+    assert (tmp_path / "fotos" / "porta.png").is_file() and not _entries(store.path)
+
+
+def test_empty_laudo_can_use_the_folder(tmp_path: Path) -> None:
+    store = LauFile(tmp_path / "caso.lau")
+    store.create()
+    assert photos.export_photos(store.path) is None
+    assert not photos.photos_inside(store.path) and (tmp_path / "fotos").is_dir()
+
+
+def test_gui_new_laudo_keeps_folder_when_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    assert app is not None
+    asked: list[str] = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: asked.append(a[2]) or QMessageBox.StandardButton.No)
+    window = MainWindow()
+    try:
+        store = LauFile(tmp_path / "caso.lau")
+        store.create()
+        window._offer_photos(store.path)
+        assert asked == []  # nothing to move
+        _picture(tmp_path / "fotos" / "sala.png", "red")
+        window._offer_photos(store.path)
+        assert len(asked) == 1 and not photos.photos_inside(store.path)
+        LauFile(tmp_path / "outro.lau").create()
+        window._offer_photos(store.path)
+        assert "outro.lau" in asked[-1] and (tmp_path / "fotos" / "sala.png").is_file()
+    finally:
+        window.agent_api.stop()
+        window.close()

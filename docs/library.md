@@ -29,12 +29,12 @@ Instalado assim, **sem** o extra `[gui]`, o pacote não traz a interface gráfic
 
 ## Visão geral
 
-A biblioteca trabalha sobre um **arquivo `.lau`** e a pasta `fotos/` ao lado dele, os mesmos usados pelo programa (veja o [Guia do usuário](https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md#pasta-do-projeto)):
+A biblioteca trabalha sobre um **arquivo `.lau`**, o mesmo usado pelo programa (veja o [Guia do usuário](https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md#pasta-do-projeto)):
 
 ```
 meu_laudo/
-├── caso.lau           # textos (.md), variáveis, .json, legendas, template.docx e tabelas.docx
-└── fotos/             # fotos; subpastas viram grupos
+├── caso.lau           # textos (.md), variáveis, .json, legendas, template.docx, tabelas.docx e fotos
+└── fotos/             # (opcional) as fotos, quando ficam fora do .lau; subpastas viram grupos
 ```
 
 Toda função que pede o projeto aceita o caminho do `.lau` ou o da pasta. Com a pasta, usa-se o único `.lau` que houver nela; se houver mais de um, a função lança `LaudoError`. Os exemplos abaixo usam as duas formas.
@@ -192,15 +192,15 @@ proj.export_captions()           # {"sala": {"caption": ..., "label": ...}, ...}
 
 São atalhos para as funções de [`laudo.captions`](#legendas-das-fotos-laudocaptions), descritas abaixo.
 
-### Fotos dentro do `.lau`
+### Fotos dentro ou fora do `.lau`
 
-As fotos ficam na pasta `fotos/` ou dentro do próprio `.lau`; as funções de fotos e legendas funcionam igual nos dois casos.
+As fotos ficam dentro do próprio `.lau` (padrão) ou na pasta `fotos/` ao lado dele; as funções de fotos e legendas funcionam igual nos dois casos. Enquanto o `.lau` não tem fotos dentro, vale a pasta `fotos/`, se ela existir: colocar as fotos nela por script continua funcionando. Sem a pasta, `add_photos()` grava dentro do `.lau`.
 
 ```python
-proj.photos_inside                      # False: na pasta fotos/
+proj.photos_inside                      # True: dentro do .lau; False: na pasta fotos/
 proj.import_photos()                    # move fotos/ para dentro do .lau
 proj.add_photos(["/tmp/sala.jpg"], "local")  # copia fotos para um grupo; nome repetido vira sala_2
-proj.export_photos()                    # move de volta para a pasta fotos/
+proj.export_photos()                    # move para a pasta fotos/
 ```
 
 - `import_photos()` apaga os originais depois de conferir as cópias. Se outro `.lau` usar a pasta `fotos/`, ela é mantida.

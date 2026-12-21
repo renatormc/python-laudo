@@ -79,7 +79,7 @@ def test_set_captions_validates_before_writing(photos_project: Path) -> None:
 
 def test_no_photos(tmp_path: Path) -> None:
     assert captions.list_photos(tmp_path) == []
-    with pytest.raises(ImageNotFoundError, match="não contém imagens"):
+    with pytest.raises(ImageNotFoundError, match="não tem nenhuma foto"):
         captions.get_photo(tmp_path, "x")
 
 
