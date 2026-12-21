@@ -423,7 +423,7 @@ class ImageEditor(QWidget):
 
         self.filter_edit = QLineEdit()
         self.filter_edit.setPlaceholderText("Filtrar por nome ou legenda")
-        self.filter_edit.addAction(theme.icon("search", theme.colors().muted), QLineEdit.ActionPosition.LeadingPosition)
+        self.filter_edit.addAction(theme.icon("search", "muted"), QLineEdit.ActionPosition.LeadingPosition)
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(lambda _text: self._filter_cards())
         layout.addWidget(self.filter_edit)
@@ -868,7 +868,7 @@ def run(dir_path: Path | None = None) -> None:
 
     app = theme.create_app()
     set_app_icon(app)
-    theme.apply_theme(app)
+    theme.apply_user_theme(app)
     install_qt_translations(app)
     window = ImageEditor(dir_path)
     window.show()

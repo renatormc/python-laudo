@@ -11,6 +11,10 @@ from .lau_file import lau_path, project_dir
 DEFAULT_OUTPUT_NAME = "laudo"
 FOLDER_PLACEHOLDER = "{pasta}"
 FILE_PLACEHOLDER = "{arquivo}"
+THEME_SYSTEM = "sistema"
+THEME_LIGHT = "claro"
+THEME_DARK = "escuro"
+THEMES = (THEME_SYSTEM, THEME_LIGHT, THEME_DARK)
 MIN_EDITOR_FONT_SIZE = 6
 MAX_EDITOR_FONT_SIZE = 72
 _DOC_SUFFIXES = (".docx", ".odt", ".pdf")
@@ -26,6 +30,7 @@ class Config:
     open_after_gen: bool = False
     editor_font: str = ""
     editor_font_size: int = 0
+    theme: str = THEME_SYSTEM  # look of the windows, one of THEMES
     # AI agent used by "Agente de IA" / ``laudo ai``: a preset name (see ai.AI_PRESETS)...
     ai_tool: str = "claude"
     # ...or a full command line, with {prompt} where the prompt goes (overrides ai_tool).
@@ -49,6 +54,11 @@ def validate_editor_font_size(size: int) -> None:
             f"Tamanho da fonte inválido: {size} (use 0 para o padrão ou um valor entre "
             f"{MIN_EDITOR_FONT_SIZE} e {MAX_EDITOR_FONT_SIZE})."
         )
+
+
+def validate_theme(theme: str) -> None:
+    if theme not in THEMES:
+        raise LaudoError(f"Tema inválido: {theme!r} (use {', '.join(THEMES)}).")
 
 
 def parse_value(key: str, value: object) -> str | bool | int:
@@ -79,6 +89,10 @@ def parse_value(key: str, value: object) -> str | bool | int:
         if key == "editor_font_size":
             validate_editor_font_size(num)
         return num
+    if key == "theme":
+        name = str(value).strip().lower() or THEME_SYSTEM
+        validate_theme(name)
+        return name
     return str(value)
 
 
@@ -103,6 +117,7 @@ def load_config() -> Config:
 def save_config(config: Config) -> Path:
     validate_output_name(config.output_name)
     validate_editor_font_size(config.editor_font_size)
+    validate_theme(config.theme)
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

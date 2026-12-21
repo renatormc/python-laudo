@@ -28,6 +28,13 @@ def _fmt(color: str, *, bold: bool = False, italic: bool = False) -> QTextCharFo
 class MarkdownHighlighter(QSyntaxHighlighter):
     def __init__(self, document: QTextDocument, dark: bool = False):
         super().__init__(document)
+        self._set_rules(dark)
+
+    def set_dark(self, dark: bool) -> None:
+        self._set_rules(dark)
+        self.rehighlight()
+
+    def _set_rules(self, dark: bool) -> None:
         i = 1 if dark else 0
         c = {name: colors[i] for name, colors in _COLORS.items()}
         bold = QTextCharFormat()

@@ -1,4 +1,8 @@
-"""Look of the program: Fusion style, one palette (light or dark, as the system) and one style sheet.
+"""Look of the program: Fusion style, one palette (light or dark) and one style sheet.
+
+The user chooses the theme (``Config.theme``): light, dark or the one of the system. It can change with
+windows open: ``apply_theme`` also swaps the icons in use, and ``notifier.changed`` tells whoever keeps
+colors of its own.
 
 Widgets carry no style of their own; they say what they are with a property (``set_role``) and the
 style sheet does the rest. Icons are the stroke SVGs of ``assets/icons``, tinted by ``icon()``.
@@ -11,11 +15,13 @@ from functools import cache
 from pathlib import Path
 from string import Template
 
-from PySide6.QtCore import QByteArray, QEvent, QLibraryInfo, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QPixmap, QResizeEvent
+from PySide6.QtCore import QByteArray, QEvent, QLibraryInfo, QObject, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QPainter, QPalette, QPixmap, QResizeEvent
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QListWidget, QWidget
 
+from ..config import THEME_DARK, THEME_SYSTEM, load_config
+from ..errors import LaudoError
 from ..tempfiles import temp_dir
 
 ICONS_DIR = Path(__file__).parent / "assets" / "icons"
@@ -56,10 +62,24 @@ DARK = Colors(
 )
 
 _colors = LIGHT
+_mode = THEME_SYSTEM
+_applying = False
+_dark_desktop: bool | None = None  # palette before ours, for systems that do not tell the scheme
+
+
+class _Notifier(QObject):
+    changed = Signal()
+
+
+notifier = _Notifier()
 
 
 def colors() -> Colors:
     return _colors
+
+
+def is_dark() -> bool:
+    return _colors is DARK
 
 
 _PLATFORM_THEME = "QT_QPA_PLATFORMTHEME"
@@ -93,7 +113,7 @@ def create_app() -> QApplication:
 def _system_is_dark(app: QApplication) -> bool:
     scheme = app.styleHints().colorScheme()
     if scheme == Qt.ColorScheme.Unknown:
-        return app.palette().color(QPalette.ColorRole.Window).lightness() < 128
+        return bool(_dark_desktop)
     return scheme == Qt.ColorScheme.Dark
 
 
@@ -117,10 +137,41 @@ def _palette(c: Colors) -> QPalette:
     return palette
 
 
-def apply_theme(app: QApplication, *, dark: bool | None = None) -> None:
-    """Call before creating any window; ``dark=None`` follows the system."""
+def apply_theme(app: QApplication, mode: str = THEME_SYSTEM) -> None:
+    """``mode`` is one of ``config.THEMES``. Call before creating any window, and to change it later."""
+    global _mode, _applying, _dark_desktop
+    hints = app.styleHints()
+    if _dark_desktop is None:
+        _dark_desktop = app.palette().color(QPalette.ColorRole.Window).lightness() < 128
+        hints.colorSchemeChanged.connect(lambda _scheme: _on_system_changed(app))
+    _mode = mode
+    _applying = True  # setColorScheme also emits colorSchemeChanged
+    try:
+        if hasattr(hints, "setColorScheme"):  # Qt 6.8: title bars and native dialogs too
+            scheme = Qt.ColorScheme.Dark if mode == THEME_DARK else Qt.ColorScheme.Light
+            hints.setColorScheme(Qt.ColorScheme.Unknown if mode == THEME_SYSTEM else scheme)
+        _apply(app, _system_is_dark(app) if mode == THEME_SYSTEM else mode == THEME_DARK)
+    finally:
+        _applying = False
+
+
+def apply_user_theme(app: QApplication) -> None:
+    """The theme of the user configuration (a broken file is reported by whoever needs the rest of it)."""
+    try:
+        mode = load_config().theme
+    except LaudoError:
+        mode = THEME_SYSTEM
+    apply_theme(app, mode)
+
+
+def _on_system_changed(app: QApplication) -> None:
+    if _mode == THEME_SYSTEM and not _applying and _system_is_dark(app) != is_dark():
+        _apply(app, _system_is_dark(app))
+
+
+def _apply(app: QApplication, dark: bool) -> None:
     global _colors
-    _colors = DARK if (_system_is_dark(app) if dark is None else dark) else LIGHT
+    _colors = DARK if dark else LIGHT
     app.setStyle("Fusion")
     app.setPalette(_palette(_colors))
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus)
@@ -131,6 +182,8 @@ def apply_theme(app: QApplication, *, dark: bool | None = None) -> None:
         "img_up": _tinted_file("chevron-up", _colors.muted),
     }
     app.setStyleSheet(Template(_STYLE).substitute(vars(_colors), **images))
+    _swap_icons(app)
+    notifier.changed.emit()
 
 
 # ---------------------------------------------------------------- roles
@@ -188,8 +241,31 @@ def _tinted_file(name: str, color: str) -> str:
     return path.as_posix()
 
 
-def icon(name: str, color: str | None = None) -> QIcon:
-    return _icon(name, color or _colors.text, _colors.disabled)
+_icon_sources: dict[int, tuple[str, str]] = {}  # QIcon.cacheKey() -> arguments of icon()
+
+
+def icon(name: str, color: str = "text") -> QIcon:
+    """``color`` is the name of a field of ``Colors``."""
+    result = _icon(name, getattr(_colors, color), _colors.disabled)
+    _icon_sources[result.cacheKey()] = (name, color)
+    return result
+
+
+def _swap_icons(app: QApplication) -> None:
+    """Give the icons already in the windows the colors of the current theme."""
+    widgets = app.allWidgets()
+    holders: list[QAbstractButton | QAction] = [w for w in widgets if isinstance(w, QAbstractButton)]
+    holders += {a for w in widgets for a in w.actions()}
+    for holder in holders:
+        source = _icon_sources.get(holder.icon().cacheKey())
+        if source is not None:
+            holder.setIcon(icon(*source))
+    for widget in widgets:
+        if isinstance(widget, QListWidget):
+            for item in map(widget.item, range(widget.count())):
+                source = _icon_sources.get(item.icon().cacheKey())
+                if source is not None:
+                    item.setIcon(icon(*source))
 
 
 @cache

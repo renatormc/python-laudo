@@ -9,8 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QFile, QFileSystemWatcher, QPoint, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QFontDatabase, QKeySequence, QPalette, QShortcut, QTextCursor, QTextDocument
+from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QObject, QPoint, QSize, QTimer, Qt, Signal
+from PySide6.QtGui import QFont, QFontDatabase, QKeySequence, QShortcut, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -46,10 +46,6 @@ from .variables_form import VariablesForm
 _VARS_ROW = 0
 _HEADER_ROW = 1
 _FIRST_TEXT_ROW = 2
-
-
-def _is_dark(widget: QWidget) -> bool:
-    return widget.palette().color(QPalette.ColorRole.Base).lightness() < 128
 
 
 def _fixed_font() -> QFont:
@@ -110,14 +106,28 @@ class _TextPage(QWidget):
         self.editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self._blank = QTextDocument(self)
         self._blank.setDocumentLayout(QPlainTextDocumentLayout(self._blank))
+        self._font_timer = QTimer(self)
+        self._font_timer.setSingleShot(True)
+        self._font_timer.timeout.connect(lambda: self.set_editor_font(self._font))
         self.set_editor_font(default_editor_font())
+        self.editor.installEventFilter(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 0, 0, 0)
         layout.addWidget(self.title)
         layout.addWidget(self.hint)
         layout.addWidget(self.editor, 1)
 
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """When the style sheet changes (another theme), Qt gives the editor back the font it had when
+        first shown: put the chosen one again, after Qt is done."""
+        if watched is self.editor and event.type() == QEvent.Type.FontChange:
+            font = self.editor.font()
+            if (font.family(), font.pointSize()) != (self._font.family(), self._font.pointSize()):
+                self._font_timer.start(0)
+        return super().eventFilter(watched, event)
+
     def set_editor_font(self, font: QFont) -> None:
+        self._font = QFont(font)
         self.editor.setFont(font)
         self._blank.setDefaultFont(font)
         self.editor.setTabStopDistance(4 * self.editor.fontMetrics().horizontalAdvance(" "))
@@ -166,7 +176,7 @@ class ProjectEditor(QWidget):
             ("pencil", "Renomear texto (F2)", self.rename_text),
         ):
             btn = QToolButton()
-            btn.setIcon(theme.icon(icon, theme.colors().muted))
+            btn.setIcon(theme.icon(icon, "muted"))
             theme.set_role(btn, "flat")
             btn.setToolTip(tip)
             btn.clicked.connect(slot)
@@ -179,6 +189,7 @@ class ProjectEditor(QWidget):
         side_layout.addWidget(self.list, 1)
         side_layout.addLayout(buttons)
 
+        theme.notifier.changed.connect(self._on_theme_changed)
         self.vars_form = VariablesForm()
         self.vars_form.changed.connect(self._on_vars_changed)
         self.text_page = _TextPage()
@@ -376,7 +387,7 @@ class ProjectEditor(QWidget):
         document.setDefaultFont(self._editor_font)
         document.setPlainText(text)
         document.setModified(False)
-        highlighter = MarkdownHighlighter(document, dark=_is_dark(self))
+        highlighter = MarkdownHighlighter(document, dark=theme.is_dark())
         # Not contentsChanged: the highlighter's re-coloring also emits it.
         document.modificationChanged.connect(self._on_modification_changed)
         return _MdEntry(name, document, highlighter, text)
@@ -486,13 +497,17 @@ class ProjectEditor(QWidget):
             entry.document.setModified(False)
             self.message.emit(f"{display_name(entry.name)} recarregado (alterado fora do laudo).")
 
+    def _on_theme_changed(self) -> None:
+        for entry in self._entries:
+            entry.highlighter.set_dark(theme.is_dark())
+
     # ------------------------------------------------------------ list
     def _rebuild_list(self) -> None:
         current = self._current_entry()
         current_row = self.list.currentRow()
         self.list.blockSignals(True)
         self.list.clear()
-        vars_item = QListWidgetItem(theme.icon("vars", theme.colors().muted), "Variáveis")
+        vars_item = QListWidgetItem(theme.icon("vars", "muted"), "Variáveis")
         self.list.addItem(vars_item)
         header = QListWidgetItem("TEXTOS")
         header.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -502,7 +517,7 @@ class ProjectEditor(QWidget):
         small.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.6)
         header.setFont(small)
         self.list.addItem(header)
-        file_icon = theme.icon("text", theme.colors().muted)
+        file_icon = theme.icon("text", "muted")
         for entry in self._entries:
             item = QListWidgetItem(file_icon, display_name(entry.name))
             item.setToolTip(_usage(entry.name))

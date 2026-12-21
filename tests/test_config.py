@@ -135,6 +135,17 @@ def test_cli_gen_opens_file_when_enabled(sample_project: Path, monkeypatch: pyte
     assert len(opened) == 1
 
 
+def test_theme_config():
+    from laudo.config import parse_value
+
+    assert Config().theme == "sistema"
+    assert parse_value("theme", "Escuro") == "escuro" and parse_value("theme", "") == "sistema"
+    with pytest.raises(LaudoError, match="Tema inválido"):
+        parse_value("theme", "azul")
+    with pytest.raises(LaudoError):
+        save_config(Config(theme="azul"))
+
+
 def test_editor_font_config_and_validation(sample_project: Path):
     from laudo.config import parse_value
 

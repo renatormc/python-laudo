@@ -1,8 +1,10 @@
-"""Form with the variables of a laudo: name, type, value and an optional description of each."""
+"""Form with the variables of a laudo, in two modes: fill in (only the values) and edit (also the
+name, type and description of each one, adding and removing)."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFontDatabase, QWheelEvent
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -32,6 +34,7 @@ _PLACEHOLDERS = {
     JSON: 'ex.: {"nome": "Ana", "idade": 30}',
 }
 _MULTILINE = (LONG_TEXT, LIST, JSON)
+_NAME_WIDTH = 200
 
 
 class _Combo(QComboBox):
@@ -51,8 +54,13 @@ class _VarRow(QWidget):
         self._description = variable.description
         self.name_edit = QLineEdit(name)
         self.name_edit.setPlaceholderText("nome")
-        self.name_edit.setFixedWidth(200)
+        self.name_edit.setFixedWidth(_NAME_WIDTH)
         self.name_edit.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.name_label = QLabel()  # in place of name_edit when filling in
+        self.name_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.name_label.setFixedWidth(_NAME_WIDTH)
+        self.name_label.setFont(self.name_edit.font())
+        self.name_label.setContentsMargins(0, 6, 0, 0)  # border + padding of the field beside it
         self.kind_combo = _Combo()
         self.kind_combo.setToolTip("Tipo do valor")
         for kind, label in KINDS.items():
@@ -64,11 +72,11 @@ class _VarRow(QWidget):
         self.bool_combo = _Combo()
         self.bool_combo.addItems(["Não", "Sim"])
         describe_btn = QToolButton()
-        describe_btn.setIcon(theme.icon("note", theme.colors().muted))
+        describe_btn.setIcon(theme.icon("note", "muted"))
         theme.set_role(describe_btn, "flat")
         describe_btn.setToolTip("Descrição da variável")
         remove_btn = QToolButton()
-        remove_btn.setIcon(theme.icon("trash", theme.colors().muted))
+        remove_btn.setIcon(theme.icon("trash", "muted"))
         theme.set_role(remove_btn, "flat")
         remove_btn.setToolTip("Remover variável")
         self.note = theme.WrapLabel()
@@ -78,6 +86,7 @@ class _VarRow(QWidget):
         fields = QHBoxLayout()
         fields.setSpacing(6)
         top = Qt.AlignmentFlag.AlignTop
+        fields.addWidget(self.name_label, 0, top)
         fields.addWidget(self.name_edit, 0, top)
         fields.addWidget(self.kind_combo, 0, top)
         for editor in (self.line_edit, self.multi_edit, self.bool_combo):
@@ -90,6 +99,7 @@ class _VarRow(QWidget):
         layout.addWidget(self.note)
         layout.addLayout(fields)
 
+        self._edit_only = (self.name_edit, self.kind_combo, describe_btn, remove_btn)
         self.kind_combo.setCurrentIndex(self.kind_combo.findData(self._kind))
         self._show_editor()
         self._set_text(to_text(variable))
@@ -132,6 +142,17 @@ class _VarRow(QWidget):
         return not self.name and (self._kind == BOOLEAN or not self.text.strip())
 
     # ------------------------------------------------------------ edition
+    def set_editing(self, editing: bool) -> None:
+        for widget in self._edit_only:
+            widget.setVisible(editing)
+        self.name_label.setVisible(not editing)
+        name = self.name or "(sem nome)"
+        metrics = self.name_label.fontMetrics()
+        shown = metrics.elidedText(name, Qt.TextElideMode.ElideRight, _NAME_WIDTH)
+        self.name_label.setText(shown)
+        self.name_label.setToolTip(name if shown != name else "")
+        self.setVisible(editing or not self.is_blank())
+
     def set_kind(self, kind: str) -> None:
         self.kind_combo.setCurrentIndex(self.kind_combo.findData(kind))
 
@@ -208,11 +229,26 @@ class VariablesForm(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._rows: list[_VarRow] = []
+        self._editing = False
 
         title = QLabel("Variáveis")
         theme.set_role(title, "title")
         hint = theme.WrapLabel("Use <code>{{ nome }}</code> nos textos e no modelo.")
         theme.set_role(hint, "muted")
+        self.fill_btn = QPushButton("Preencher")
+        self.fill_btn.setToolTip("Mostrar só os valores, para preencher")
+        self.edit_btn = QPushButton("Editar")
+        self.edit_btn.setToolTip("Adicionar, renomear e remover variáveis, e mudar o tipo e a descrição")
+        modes = QButtonGroup(self)  # exclusive
+        header = QHBoxLayout()
+        header.addWidget(title)
+        header.addStretch(1)
+        for btn in (self.fill_btn, self.edit_btn):
+            btn.setCheckable(True)
+            theme.set_role(btn, "pill")
+            modes.addButton(btn)
+            header.addWidget(btn)
+        self.edit_btn.toggled.connect(self.set_editing)
 
         self._rows_widget = QWidget()
         self._rows_widget.setObjectName("rows")
@@ -225,21 +261,33 @@ class VariablesForm(QWidget):
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._scroll.setWidget(self._rows_widget)
 
-        add_btn = QPushButton(" Adicionar variável")
-        add_btn.setIcon(theme.icon("plus"))
-        add_btn.clicked.connect(lambda: self.add_row(focus=True))
-        self._empty_label = QLabel("Nenhuma variável. Clique em <b>Adicionar variável</b>.")
+        self.add_btn = QPushButton(" Adicionar variável")
+        self.add_btn.setIcon(theme.icon("plus"))
+        self.add_btn.clicked.connect(lambda: self.add_row(focus=True))
+        self._empty_label = QLabel()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 0, 0, 0)
-        layout.addWidget(title)
+        layout.addLayout(header)
         layout.addWidget(hint)
         layout.addWidget(self._empty_label)
         layout.addWidget(self._scroll, 1)
         bottom = QHBoxLayout()
-        bottom.addWidget(add_btn)
+        bottom.addWidget(self.add_btn)
         bottom.addStretch(1)
         layout.addLayout(bottom)
+        self.fill_btn.setChecked(True)
+        self.set_editing(False)
+
+    def set_editing(self, editing: bool) -> None:
+        """Edit mode (name, type, description, add and remove) or just filling in the values."""
+        self._editing = editing
+        (self.edit_btn if editing else self.fill_btn).setChecked(True)
+        self.add_btn.setVisible(editing)
+        button = "Adicionar variável" if editing else "Editar"
+        self._empty_label.setText(f"Nenhuma variável. Clique em <b>{button}</b>.")
+        for row in self._rows:
+            row.set_editing(editing)
 
     def names(self) -> list[str]:
         """Valid variable names currently in the form (saved or not)."""
@@ -259,6 +307,7 @@ class VariablesForm(QWidget):
         row.remove_requested.connect(self._remove_row)
         self._rows.append(row)
         self._rows_layout.insertWidget(self._rows_layout.count() - 1, row)
+        row.set_editing(self._editing)
         return row
 
     def add_row(self, name: str = "", variable: Variable = Variable(), *, focus: bool = False) -> _VarRow:
@@ -298,6 +347,8 @@ class VariablesForm(QWidget):
         """Current variables; raises ProjectFileError (and focuses the field) when one is invalid."""
         for row, error in self._row_errors():
             if error is not None:
+                if error[0] is row.name_edit:  # not shown when filling in
+                    self.set_editing(True)
                 error[0].setFocus()
                 self._scroll.ensureWidgetVisible(row)
                 raise ProjectFileError(f"Variáveis: {error[1]}")

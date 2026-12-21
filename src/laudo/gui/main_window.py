@@ -307,7 +307,7 @@ class TextDialog(QDialog):
         self.text.setFont(default_editor_font())
         self.find_edit = QLineEdit()
         self.find_edit.setPlaceholderText("Procurar (Enter = próximo)")
-        self.find_edit.addAction(theme.icon("search", theme.colors().muted), QLineEdit.ActionPosition.LeadingPosition)
+        self.find_edit.addAction(theme.icon("search", "muted"), QLineEdit.ActionPosition.LeadingPosition)
         self.find_edit.returnPressed.connect(self._find)
         copy_btn = QPushButton("Copiar tudo")
         copy_btn.setAutoDefault(False)
@@ -970,6 +970,9 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(config, self._project_path, self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._apply_editor_font(dlg.config)
+            app = QApplication.instance()
+            if isinstance(app, QApplication):
+                theme.apply_theme(app, dlg.config.theme)
             self.status_label.setText(f"Configurações salvas em {config_path()}")
             if not self.ai_panel.is_running():
                 self.ai_panel.reload_tools()
@@ -1434,7 +1437,7 @@ def run_main(path: Path | None = None) -> None:
     """Open the main window on a ``.lau`` file, or the one of a folder (default: current folder)."""
     app = theme.create_app()
     set_app_icon(app)
-    theme.apply_theme(app)
+    theme.apply_user_theme(app)
     install_qt_translations(app)
     from ..desktop import APP_ID
 

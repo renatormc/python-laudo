@@ -410,6 +410,34 @@ def test_variables_form_types(qapp):
         form.variables()
 
 
+def test_variables_form_modes(qapp):
+    from laudo.gui.variables_form import VariablesForm
+
+    form = VariablesForm()
+    form.set_variables({"n": Variable("inteiro", 2, "quantos")})
+    row = form._rows[0]
+
+    def shown() -> list[bool]:
+        widgets = (row.name_label, row.line_edit, row.note, row.name_edit, row.kind_combo, form.add_btn)
+        return [w.isVisibleTo(form) for w in widgets]
+
+    assert form.fill_btn.isChecked() and shown() == [True, True, True, False, False, False]
+    row.line_edit.setText("3")
+    form.edit_btn.click()
+    assert shown() == [False, True, True, True, True, True]
+    row.name_edit.setText("total")
+    blank = form.add_row()
+    form.fill_btn.click()
+    assert shown() == [True, True, True, False, False, False]
+    assert row.name_label.text() == "total" and not blank.isVisibleTo(form)
+    assert form.variables() == {"total": Variable("inteiro", 3, "quantos")}
+
+    row.name_edit.setText("1x")  # a wrong name can only be fixed in the edit mode
+    with pytest.raises(ProjectFileError):
+        form.variables()
+    assert form.edit_btn.isChecked() and row.name_edit.isVisibleTo(form)
+
+
 def test_window_leaves_only_the_lau_file(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch):
     from docx import Document
     from PySide6.QtCore import QUrl

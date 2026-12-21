@@ -75,7 +75,7 @@ A janela é um editor do `.lau`:
 
 - **À esquerda**, **Variáveis** e, abaixo de **TEXTOS**, cada texto (e arquivo `.json`, se houver). Os botões embaixo da lista (ou o clique com o botão direito) criam (**+**, Ctrl+N), excluem (lixeira, Del — uma cópia do texto vai para a lixeira) e renomeiam (lápis, F2 ou dois cliques) os textos.
 - **No centro**, o item selecionado:
-  - **Variáveis** é um formulário com o nome, o **tipo** e o valor de cada variável (veja [Variáveis](#variáveis)). Nomes inválidos ou repetidos e valores que não combinam com o tipo ficam em vermelho; passe o mouse para ver o motivo.
+  - **Variáveis** é um formulário com dois modos, trocados no alto à direita: **Preencher** mostra só os valores, e **Editar** permite adicionar, renomear e remover variáveis e mudar o **tipo** e a descrição (veja [Variáveis](#variáveis)). Nomes inválidos ou repetidos e valores que não combinam com o tipo ficam em vermelho; passe o mouse para ver o motivo.
   - Um texto abre no editor, com cores para títulos, listas, `{{ variáveis }}`, `image(...)`, `table(...)`, `[[seções]]` e `${referências}`. Acima do editor aparece como inserir o texto no modelo (ex.: `{{p exame_local|markdown }}`).
   - Clique com o botão direito no texto para inserir, no ponto clicado:
 
@@ -110,11 +110,11 @@ Barra de ferramentas (também no menu **Laudo**). Numa janela estreita, os botõ
 
 No menu **Arquivo** também ficam **Novo a partir de modelo…** e **Salvar como modelo…** (veja [Modelos compartilhados](#modelos-compartilhados)).
 
-No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado, a opção **Abrir laudo após gerar**, a fonte do editor de textos e a ferramenta de IA (veja [Configurações](#configurações)).
+No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado, a opção **Abrir laudo após gerar**, o tema (claro ou escuro), a fonte do editor de textos e a ferramenta de IA (veja [Configurações](#configurações)).
 
 No menu **Ferramentas → Reduzir imagens…** dá para reduzir imagens grandes de uma pasta, ou dentro de um `.docx`/`.odt`. No mesmo menu, **Integrar ao sistema…** e **Remover integração com o sistema…** fazem o mesmo que o `laudo install-desktop` (veja [Integração com o sistema](#integração-com-o-sistema)).
 
-A janela usa o tema claro ou escuro conforme o do sistema. Se você mudar o tema do sistema, feche e abra o laudo de novo.
+A janela tem um tema claro e um escuro. Por padrão ela segue o do sistema, inclusive se ele mudar com o laudo aberto. Para usar sempre o mesmo, escolha **Claro** ou **Escuro** em **Tema**, nas preferências; a troca vale na hora.
 
 **Ajuda → Guia do usuário** (tecla F1) abre este guia no navegador.
 
@@ -217,7 +217,7 @@ Dentro dos arquivos `.md` você pode usar os filtros nativos do Jinja (`{{ nome|
 
 ### Variáveis
 
-Edite-as na janela, no item **Variáveis**. **Adicionar variável** cria uma linha com o nome, o tipo e o valor:
+Preencha-as na janela, no item **Variáveis**, que abre no modo **Preencher**, só com os valores. No modo **Editar**, **Adicionar variável** cria uma linha com o nome, o tipo e o valor:
 
 | Tipo | O que digitar | No modelo |
 |---|---|---|
@@ -230,9 +230,9 @@ Edite-as na janela, no item **Variáveis**. **Adicionar variável** cria uma lin
 | **Lista** | um item por linha | `{% for p in peritos %}{{ p }}{% endfor %}`, ou `{{ peritos }}` → `Ana, Rui` |
 | **JSON** | dados estruturados, ex.: `{"nome": "Ana"}` | `{{ pessoa.nome }}` |
 
-- Dá para trocar o tipo depois: o que já foi digitado é aproveitado (um texto separado por vírgulas vira uma lista, por exemplo).
+- Dá para trocar o tipo depois, no modo **Editar**: o que já foi digitado é aproveitado (um texto separado por vírgulas vira uma lista, por exemplo).
 - Números e datas podem ficar vazios, para preencher depois.
-- O botão **…** da linha guarda uma descrição da variável, mostrada acima dela.
+- No modo **Editar**, o botão de nota da linha guarda uma descrição da variável, mostrada acima dela nos dois modos.
 - Um número decimal escrito direto no modelo sai com ponto (`10.5`). Para sair com vírgula: `{{ valor|string|replace(".", ",") }}`.
 - Uma **Data** chega ao modelo como texto no formato `dd/mm/aaaa`; veja em [Filtros](#filtros) os que precisam de `|datetime`.
 
@@ -247,7 +247,7 @@ As variáveis ficam no `variaveis.json`, dentro do `.lau`:
 
 Os tipos no arquivo são `texto`, `texto_longo`, `inteiro`, `decimal`, `logico`, `data`, `lista` e `json`. Se outro programa gerar o arquivo, pode usar a forma curta, `{"cols": 2}`: o laudo deduz o tipo pelo valor.
 
-**Laudos com `context.txt`** (`nome = valor`, usado antes) continuam abrindo. Ao salvar qualquer coisa, ele é convertido para o `variaveis.json`: todas as variáveis entram como **Texto** (troque o tipo na janela se quiser), o comentário logo acima de uma variável vira a descrição dela, e o arquivo original é guardado dentro do `.lau`, em `laudo/antigo/`.
+**Laudos com `context.txt`** (`nome = valor`, usado antes) continuam abrindo. Ao salvar qualquer coisa, ele é convertido para o `variaveis.json`: todas as variáveis entram como **Texto** (troque o tipo no modo **Editar** se quiser), o comentário logo acima de uma variável vira a descrição dela, e o arquivo original é guardado dentro do `.lau`, em `laudo/antigo/`.
 
 ### Arquivos `.json`
 
@@ -565,6 +565,7 @@ As configurações valem para todos os projetos e ficam no arquivo `~/.config/la
 | `open_after_gen` | `false` | **Abrir laudo após gerar**: abre o arquivo no programa padrão do sistema (Word, LibreOffice, leitor de PDF…) depois de **Gerar laudo** ou **Substituir referências**. No terminal, `--no-open` ignora a configuração |
 | `editor_font` | (vazio) | **Fonte do editor** de textos (`.md`), por exemplo `Cascadia Code` ou `Georgia`. Vazio usa a fonte monoespaçada padrão do sistema |
 | `editor_font_size` | `0` | **Tamanho da fonte do editor** em pontos (`6` a `72`). `0` usa o tamanho padrão do sistema |
+| `theme` | `sistema` | **Tema** da janela: `claro`, `escuro` ou `sistema` (igual ao do sistema) |
 
 Exemplo: com `output_name` = `laudo-{pasta}`, gerar o laudo na pasta `caso-123` cria `laudo-caso-123.docx`. Na [pós-edição](#pós-edição), o resultado de **Substituir referências** fica em `laudo-caso-123-final.docx`.
 
@@ -575,6 +576,7 @@ laudo config templates_folder D:/modelos
 laudo config open_after_gen true          # true/false (ou sim/não)
 laudo config editor_font "Cascadia Code"  # "" volta para a fonte padrão
 laudo config editor_font_size 13          # 0 volta para o tamanho padrão
+laudo config theme escuro                 # claro, escuro ou sistema
 ```
 
 Quem usava a variável de ambiente `LAUDOS_TEMPLATES_FOLDER`: ela só é lida enquanto o arquivo de configuração não existe. Depois de salvar as configurações, vale a **Pasta de modelos**.
