@@ -1,31 +1,16 @@
-import sqlite3
-from collections.abc import Iterable, Iterator
-from contextlib import closing, contextmanager
+"""Captions and labels of the photos, stored in the project's ``.lau`` file (``laudo/legendas.json``).
+
+``project`` is a ``.lau`` file or a folder with a single one (default: the current folder).
+"""
+
+import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .lau_file import CAPTIONS_ENTRY, LauFile, ProjectFileError, dump_captions, write_lock
 
-_DB_NAME = "pics.sqlite"
 DEFAULT_LABEL = "Foto"
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS pics (
-    filename TEXT PRIMARY KEY,
-    caption TEXT NOT NULL DEFAULT '',
-    original_size INTEGER NOT NULL DEFAULT 1,
-    include INTEGER NOT NULL DEFAULT 1,
-    label TEXT NOT NULL DEFAULT ''
-)
-"""
-_UPSERT = """
-INSERT INTO pics (filename, caption, original_size, include)
-VALUES (?, ?, 1, 1)
-ON CONFLICT(filename) DO UPDATE SET caption = excluded.caption
-"""
-_UPSERT_INFO = """
-INSERT INTO pics (filename, caption, label, original_size, include)
-VALUES (?, ?, ?, 1, 1)
-ON CONFLICT(filename) DO UPDATE SET caption = excluded.caption, label = excluded.label
-"""
 
 
 @dataclass(frozen=True)
@@ -34,80 +19,64 @@ class PicInfo:
     label: str = ""  # empty means DEFAULT_LABEL
 
 
-def db_path(folder: Path | None = None) -> Path:
-    return (folder or Path.cwd()) / ".laudo" / _DB_NAME
-
-
-_db_path = db_path
-
-
 def normalize_label(text: str) -> str:
     """Store the default label as empty so it keeps following DEFAULT_LABEL."""
     text = text.strip()
     return "" if text == DEFAULT_LABEL else text
 
 
-def _migrate(conn: sqlite3.Connection) -> None:
-    """Add columns missing from databases created by older versions."""
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(pics)")}
-    if "label" not in columns:
-        conn.execute("ALTER TABLE pics ADD COLUMN label TEXT NOT NULL DEFAULT ''")
-        conn.commit()
-
-
-@contextmanager
-def _connect(folder: Path | None = None) -> Iterator[sqlite3.Connection]:
-    path = _db_path(folder)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(str(path))) as conn:
-        conn.execute(_SCHEMA)
-        _migrate(conn)
-        with conn:  # commits on success, rolls back on error
-            yield conn
-
-
-def get_captions(folder: Path | None = None) -> dict[str, str]:
-    """Return every stored caption in a single query (refname -> caption)."""
-    if not _db_path(folder).is_file():
+def get_pic_infos(project: Path | None = None) -> dict[str, PicInfo]:
+    """Caption and label of every stored image (refname -> PicInfo)."""
+    lau = LauFile(project or Path.cwd())
+    data = lau.read_internal(CAPTIONS_ENTRY)
+    if data is None:
         return {}
-    with _connect(folder) as conn:
-        return dict(conn.execute("SELECT filename, caption FROM pics"))
-
-
-def get_pic_infos(folder: Path | None = None) -> dict[str, PicInfo]:
-    """Return caption and label of every stored image in a single query."""
-    if not _db_path(folder).is_file():
+    try:
+        raw: object = json.loads(data)
+    except ValueError as e:
+        raise ProjectFileError(f"Legendas ilegíveis em {lau.path}: {e}") from e
+    if not isinstance(raw, dict):
         return {}
-    with _connect(folder) as conn:
-        rows = conn.execute("SELECT filename, caption, label FROM pics")
-        return {name: PicInfo(caption, label) for name, caption, label in rows}
+    return {
+        str(name): PicInfo(str(entry.get("caption", "")), str(entry.get("label", "")))
+        for name, entry in raw.items()
+        if isinstance(entry, dict)
+    }
 
 
-def set_pic_infos(infos: Iterable[tuple[str, PicInfo]], folder: Path | None = None) -> None:
-    """Upsert caption and label of several images in one transaction."""
-    with _connect(folder) as conn:
-        conn.executemany(_UPSERT_INFO, ((name, i.caption, i.label) for name, i in infos))
+def get_captions(project: Path | None = None) -> dict[str, str]:
+    """Every stored caption (refname -> caption)."""
+    return {name: info.caption for name, info in get_pic_infos(project).items()}
 
 
-def get_caption(filename: str, folder: Path | None = None) -> str:
-    with _connect(folder) as conn:
-        row = conn.execute("SELECT caption FROM pics WHERE filename = ?", (filename,)).fetchone()
-    return row[0] if row else ""
+def set_pic_infos(infos: Iterable[tuple[str, PicInfo]], project: Path | None = None) -> None:
+    """Change caption and label of several images in one write."""
+    project = project or Path.cwd()
+    with write_lock:
+        stored = get_pic_infos(project)
+        stored.update(infos)
+        entries = {name: {"caption": i.caption, "label": i.label} for name, i in stored.items()}
+        LauFile(project).update({CAPTIONS_ENTRY: dump_captions(entries)})
 
 
-def set_captions(captions: Iterable[tuple[str, str]], folder: Path | None = None) -> None:
-    """Upsert several (filename, caption) pairs in one transaction."""
-    with _connect(folder) as conn:
-        conn.executemany(_UPSERT, captions)
+def get_caption(filename: str, project: Path | None = None) -> str:
+    return get_pic_infos(project).get(filename, PicInfo()).caption
 
 
-def set_caption(filename: str, caption: str, folder: Path | None = None) -> None:
-    set_captions([(filename, caption)], folder)
+def set_captions(captions: Iterable[tuple[str, str]], project: Path | None = None) -> None:
+    """Change the caption of several images, keeping their labels."""
+    with write_lock:
+        stored = get_pic_infos(project)
+        set_pic_infos([(n, PicInfo(c, stored.get(n, PicInfo()).label)) for n, c in captions], project)
 
 
-def clear_caption(filename: str, folder: Path | None = None) -> None:
-    set_caption(filename, "", folder)
+def set_caption(filename: str, caption: str, project: Path | None = None) -> None:
+    set_captions([(filename, caption)], project)
 
 
-def has_caption(filename: str, folder: Path | None = None) -> bool:
-    return bool(get_caption(filename, folder))
+def clear_caption(filename: str, project: Path | None = None) -> None:
+    set_caption(filename, "", project)
+
+
+def has_caption(filename: str, project: Path | None = None) -> bool:
+    return bool(get_caption(filename, project))

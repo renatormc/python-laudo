@@ -1,7 +1,9 @@
 """Desktop integration (``laudo install-desktop``) for Linux and Windows.
 
-- folder context menu "Abrir no laudo": Dolphin (KDE Plasma) service menu, Nemo (Cinnamon) actions,
+- ``.lau`` files open in laudo with a double click: shared MIME type / Windows file association;
+- context menu "Abrir no laudo" of the ``.lau`` files: Dolphin (KDE Plasma) service menu, Nemo (Cinnamon) actions,
   Nautilus (GNOME) nautilus-python extension or script / Windows Explorer;
+  (older versions put it on folders: installing and removing also delete those entries)
 - application menu entry: freedesktop ``.desktop`` file / Windows Start Menu shortcut.
 
 Everything runs ``<python> -m laudo gui ...`` directly, so no terminal is opened
@@ -19,9 +21,9 @@ from .errors import LaudoError
 MENU_LABEL = "Abrir no laudo"
 _ICON_PNG = Path(__file__).parent / "gui" / "assets" / "icon.png"
 _DESKTOP_NAME = "laudo.desktop"
-_WIN_KEY = "laudo"
-# Right-click on a folder, and on the empty area inside an open folder.
-_WIN_PARENTS = (r"Software\Classes\Directory\shell", r"Software\Classes\Directory\Background\shell")
+MIME_TYPE = "application/x-laudo"
+# Folder context menu of older versions, only removed.
+_WIN_OLD_KEYS = (r"Software\Classes\Directory\shell\laudo", r"Software\Classes\Directory\Background\shell\laudo")
 
 
 def _desktop_quote(arg: str) -> str:
@@ -42,11 +44,11 @@ def kde_service_menu_dir() -> Path:
 
 
 def kde_service_menu(python: str) -> str:
-    exec_line = " ".join(_desktop_quote(a) for a in (python, "-m", "laudo", "gui", "--dir")) + " %f"
+    exec_line = " ".join(_desktop_quote(a) for a in (python, "-m", "laudo", "gui")) + " %f"
     return (
         "[Desktop Entry]\n"
         "Type=Service\n"
-        "MimeType=inode/directory;\n"
+        f"MimeType={MIME_TYPE};\n"
         "Actions=openLaudo;\n"
         "X-KDE-Priority=TopLevel\n"
         "\n"
@@ -74,33 +76,28 @@ def _data_home_dir() -> Path:
 
 
 # ---------------------------------------------------------------- Nemo (Cinnamon)
-_NEMO_ACTIONS = ("laudo.nemo_action", "laudo-here.nemo_action")
+_NEMO_ACTION = "laudo.nemo_action"
+_NEMO_OLD_ACTION = "laudo-here.nemo_action"  # folder background, in older versions
 
 
-def nemo_actions(python: str) -> dict[str, str]:
-    """Nemo action files: right-click on a folder (%F) and on the folder background (%P)."""
-    command = " ".join(shlex.quote(a) for a in (python, "-m", "laudo", "gui", "--dir"))
-    common = f"Comment=Abre a pasta no editor do laudo\nIcon-Name={_ICON_PNG}\nQuote=double\n"
-    return {
-        _NEMO_ACTIONS[0]: (
-            f"[Nemo Action]\nName={MENU_LABEL}\n{common}Exec={command} %F\nSelection=s\nExtensions=dir;\n"
-        ),
-        _NEMO_ACTIONS[1]: (
-            f"[Nemo Action]\nName={MENU_LABEL}\n{common}Exec={command} %P\nSelection=none\nExtensions=any;\n"
-        ),
-    }
+def nemo_action(python: str) -> str:
+    """Nemo action file: right-click on a ``.lau`` file (%F)."""
+    command = " ".join(shlex.quote(a) for a in (python, "-m", "laudo", "gui"))
+    return (
+        f"[Nemo Action]\nName={MENU_LABEL}\nComment=Abre o arquivo no editor do laudo\n"
+        f"Icon-Name={_ICON_PNG}\nQuote=double\nExec={command} %F\nSelection=s\nExtensions=lau;\n"
+    )
 
 
 def _install_nemo(remove: bool) -> Path:
-    actions_dir = _data_home_dir() / "nemo" / "actions"
+    path = _data_home_dir() / "nemo" / "actions" / _NEMO_ACTION
+    path.with_name(_NEMO_OLD_ACTION).unlink(missing_ok=True)
     if remove:
-        for name in _NEMO_ACTIONS:
-            (actions_dir / name).unlink(missing_ok=True)
-        return actions_dir
-    actions_dir.mkdir(parents=True, exist_ok=True)
-    for name, content in nemo_actions(sys.executable).items():
-        (actions_dir / name).write_text(content, encoding="utf-8")
-    return actions_dir
+        path.unlink(missing_ok=True)
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(nemo_action(sys.executable), encoding="utf-8")
+    return path
 
 
 # ---------------------------------------------------------------- Nautilus (GNOME)
@@ -137,7 +134,7 @@ ICON = {str(_ICON_PNG)!r}
 def _item(name, path):
     item = Nautilus.MenuItem(name=name, label=LABEL, icon=ICON)
     item.connect("activate", lambda *_a: subprocess.Popen(
-        [PYTHON, "-m", "laudo", "gui", "--dir", path], start_new_session=True,
+        [PYTHON, "-m", "laudo", "gui", path], start_new_session=True,
     ))
     return item
 
@@ -146,26 +143,26 @@ class LaudoMenuProvider(GObject.GObject, Nautilus.MenuProvider):
     # API 3.0 passes the window first; *args keeps both versions working.
     def get_file_items(self, *args):
         files = args[-1]
-        if len(files) != 1 or not files[0].is_directory():
+        if len(files) != 1 or files[0].is_directory():
             return []
         path = files[0].get_location().get_path()
-        return [_item("Laudo::open_folder", path)] if path else []
+        return [_item("Laudo::open_file", path)] if path and path.lower().endswith(".lau") else []
 
     def get_background_items(self, *args):
-        path = args[-1].get_location().get_path()
-        return [_item("Laudo::open_here", path)] if path else []
+        return []
 '''
 
 
 def nautilus_script(python: str) -> str:
-    """Fallback without nautilus-python: Scripts > Abrir no laudo (selected folder, else the current one)."""
-    command = " ".join(shlex.quote(a) for a in (python, "-m", "laudo", "gui", "--dir"))
+    """Fallback without nautilus-python: Scripts > Abrir no laudo (Nautilus shows scripts for any file)."""
+    command = " ".join(shlex.quote(a) for a in (python, "-m", "laudo", "gui"))
     return (
         "#!/bin/sh\n"
         "# Generated by `laudo install-desktop`.\n"
         'target=$(printf \'%s\\n\' "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | head -n 1)\n'
-        '[ -d "$target" ] || target="$PWD"  # Nautilus runs scripts inside the current folder\n'
-        f'exec {command} "$target"\n'
+        'case "$target" in\n'
+        f'  *.[lL][aA][uU]) exec {command} "$target" ;;\n'
+        "esac\n"
     )
 
 
@@ -203,29 +200,55 @@ def _windows_icon() -> str:
     return str(ico)
 
 
-def _install_windows(remove: bool) -> str:
-    if sys.platform != "win32":  # also tells mypy to skip winreg on other platforms
-        raise LaudoError("Menu de contexto do Windows só pode ser instalado no Windows.")
+_WIN_EXTENSION = r"Software\Classes\.lau"
+_WIN_FILE_CLASS = "laudo.lau"
+
+
+def _install_windows_file_type(remove: bool) -> str:
+    """Open ``.lau`` files with laudo: double click and context menu (per-user association)."""
+    if sys.platform != "win32":
+        raise LaudoError("A associação de arquivos do Windows só pode ser instalada no Windows.")
     import winreg
 
+    root = winreg.HKEY_CURRENT_USER
+    for old in _WIN_OLD_KEYS:
+        for key_name in (rf"{old}\command", old):
+            try:
+                winreg.DeleteKey(root, key_name)
+            except FileNotFoundError:
+                pass
+    file_class = rf"Software\Classes\{_WIN_FILE_CLASS}"
     if remove:
-        for parent in _WIN_PARENTS:
-            for sub in (rf"{parent}\{_WIN_KEY}\command", rf"{parent}\{_WIN_KEY}"):
-                try:
-                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
-                except FileNotFoundError:
-                    pass
-        return r"HKEY_CURRENT_USER\Software\Classes\Directory"
-
-    command = f'"{_windows_python()}" -m laudo gui --dir "%V"'
-    icon = _windows_icon()
-    for parent in _WIN_PARENTS:
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"{parent}\{_WIN_KEY}") as key:
-            winreg.SetValueEx(key, None, 0, winreg.REG_SZ, MENU_LABEL)
+        subkeys = (r"\shell\open\command", r"\shell\open", r"\shell", r"\DefaultIcon", "")
+        for key_name in (*(file_class + sub for sub in subkeys), _WIN_EXTENSION):
+            try:
+                winreg.DeleteKey(root, key_name)
+            except OSError:
+                pass  # missing, or with subkeys of other programs
+    else:
+        icon = _windows_icon()
+        values = {
+            _WIN_EXTENSION: _WIN_FILE_CLASS,
+            file_class: "Laudo",
+            rf"{file_class}\DefaultIcon": icon,
+            rf"{file_class}\shell\open": MENU_LABEL,  # default verb: double click and context menu
+            rf"{file_class}\shell\open\command": f'"{_windows_python()}" -m laudo gui "%1"',
+        }
+        for key_name, value in values.items():
+            with winreg.CreateKey(root, key_name) as key:
+                winreg.SetValueEx(key, None, 0, winreg.REG_SZ, value)
+        with winreg.CreateKey(root, rf"{file_class}\shell\open") as key:
             winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ, icon)
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"{parent}\{_WIN_KEY}\command") as key:
-            winreg.SetValueEx(key, None, 0, winreg.REG_SZ, command)
-    return r"HKEY_CURRENT_USER\Software\Classes\Directory"
+    _notify_shell()
+    return rf"HKEY_CURRENT_USER\{_WIN_EXTENSION}"
+
+
+def _notify_shell() -> None:
+    """Tell Windows Explorer that a file association changed."""
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)  # SHCNE_ASSOCCHANGED
 
 
 # ---------------------------------------------------------------- application menu entry
@@ -235,8 +258,47 @@ _APP_DESKTOP_NAME = f"{APP_ID}.desktop"
 _START_MENU_LINK = "Laudo.lnk"
 
 
+def mime_package() -> str:
+    """shared-mime-info definition of ``.lau`` files."""
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">\n'
+        f'  <mime-type type="{MIME_TYPE}">\n'
+        "    <comment>Laudo</comment>\n"
+        '    <sub-class-of type="application/zip"/>\n'
+        '    <glob pattern="*.lau"/>\n'
+        "  </mime-type>\n"
+        "</mime-info>\n"
+    )
+
+
+def _save_file_icon(dest: Path) -> None:
+    from PIL import Image
+
+    with Image.open(_ICON_PNG) as img:
+        img.resize((256, 256)).save(dest)
+
+
+def _install_mime(remove: bool) -> Path:
+    mime_dir = _data_home_dir() / "mime"
+    package = mime_dir / "packages" / "laudo.xml"
+    # Icon of the files: by default its name is the MIME type with "-" for "/".
+    icon = _data_home_dir() / "icons" / "hicolor" / "256x256" / "mimetypes" / f"{MIME_TYPE.replace('/', '-')}.png"
+    if remove:
+        package.unlink(missing_ok=True)
+        icon.unlink(missing_ok=True)
+    else:
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        _save_file_icon(icon)
+        package.parent.mkdir(parents=True, exist_ok=True)
+        package.write_text(mime_package(), encoding="utf-8")
+    if mime_dir.is_dir():
+        _run_quiet("update-mime-database", str(mime_dir))
+    return package
+
+
 def app_desktop_entry(python: str) -> str:
-    exec_line = " ".join(_desktop_quote(a) for a in (python, "-m", "laudo", "gui"))
+    exec_line = " ".join(_desktop_quote(a) for a in (python, "-m", "laudo", "gui")) + " %f"
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
@@ -245,6 +307,7 @@ def app_desktop_entry(python: str) -> str:
         f"Icon={_ICON_PNG}\n"
         f"Exec={exec_line}\n"
         "Terminal=false\n"
+        f"MimeType={MIME_TYPE};\n"
         "Categories=Office;\n"
         "Keywords=laudo;perícia;relatório;docx;\n"
         f"StartupWMClass={APP_ID}\n"
@@ -308,14 +371,15 @@ def _install_start_menu(remove: bool) -> Path:
 
 
 def install_desktop(remove: bool = False) -> list[str]:
-    """Install (or remove) the folder context menu and the app menu entry; return what was written."""
+    """Install (or remove) the ``.lau`` file type, its context menu and the app menu entry; return what was written."""
     if sys.platform == "win32":
-        return [_install_windows(remove), str(_install_start_menu(remove))]
+        return [_install_windows_file_type(remove), str(_install_start_menu(remove))]
     if sys.platform.startswith("linux"):
         return [
             str(_install_kde(remove)),
             str(_install_nemo(remove)),
             str(_install_nautilus(remove)),
+            str(_install_mime(remove)),
             str(_install_xdg_app(remove)),
         ]
     raise LaudoError(f"Integração com o sistema não suportada ({sys.platform}): use Linux ou Windows.")

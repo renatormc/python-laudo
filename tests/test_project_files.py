@@ -1,46 +1,57 @@
 import os
 import subprocess
 import sys
+import json
+import zipfile
+import time
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from laudo.config import Config, save_config
+from laudo.lau_file import LauFile, ProjectFileError, context_folder
+from laudo.variables import Variable
 from laudo.project_files import (
-    ProjectFileError,
-    context_folder,
     copy_model_to_project,
+    existing_model_files,
     list_templates,
     markdown_name_error,
     model_files,
-    read_context_txt,
+    model_text_names,
+    read_variables,
     read_template_name,
     save_project_as_model,
     text_variable,
     variable_name_error,
-    write_context_txt,
+    write_variables,
 )
 
 
-def test_write_context_txt_keeps_comments_and_order(tmp_path: Path):
-    (tmp_path / "context.txt").write_text(
-        "# cabeçalho\nautor=Fulano\n\ntitulo = Velho\nremover = x\n# fim\n", encoding="utf-8"
-    )
-    write_context_txt(tmp_path, {"autor": "Fulano", "titulo": "Novo", "extra": "1"})
-    assert (tmp_path / "context.txt").read_text(encoding="utf-8") == (
-        "# cabeçalho\nautor=Fulano\n\ntitulo = Novo\n# fim\nextra = 1\n"
-    )
-    assert read_context_txt(tmp_path) == {"autor": "Fulano", "titulo": "Novo", "extra": "1"}
+def test_variables_are_written_as_typed_json(tmp_path: Path):
+    write_variables(tmp_path, {"n": Variable("inteiro", 2, "colunas"), "d": Variable("data", "")})
+    text = LauFile(tmp_path).read_text("variaveis.json") or ""
+    assert json.loads(text) == {
+        "n": {"tipo": "inteiro", "valor": 2, "descricao": "colunas"}, "d": {"tipo": "data", "valor": ""},
+    }
+    assert read_variables(tmp_path) == {"n": Variable("inteiro", 2, "colunas"), "d": Variable("data", "")}
 
 
-def test_write_context_txt_creates_file(tmp_path: Path):
-    write_context_txt(tmp_path, {"a": "1"})
-    assert (tmp_path / "context.txt").read_text(encoding="utf-8") == "a = 1\n"
-
-
-def test_read_context_txt_skips_comments(tmp_path: Path):
-    (tmp_path / "context.txt").write_text("# a = b\nc = d\n", encoding="utf-8")
-    assert read_context_txt(tmp_path) == {"c": "d"}
+def test_context_txt_is_converted(tmp_path: Path):
+    path = tmp_path / "caso.lau"
+    old = "# cabeçalho\n\n# código do caso\ncod = 007\nvazia =\n"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("context.txt", old)
+    expected = {"cod": Variable("texto", "007", "código do caso"), "vazia": Variable()}
+    assert read_variables(path) == expected
+    LauFile(path).update({"a.md": "x"})  # any write converts the file, keeping the original
+    with zipfile.ZipFile(path) as zf:
+        assert sorted(zf.namelist()) == ["a.md", "laudo/antigo/context.txt", "variaveis.json"]
+    assert read_variables(path) == expected
+    assert LauFile(path).read_state("laudo/antigo/") == {"context.txt": old.encode()}
+    LauFile(path).update({"a.md": "y"})
+    assert list(LauFile(path).read_state("laudo/antigo/")) == ["context.txt"]
+    assert not (tmp_path / ".laudo").exists()
 
 
 def test_variable_name_error():
@@ -51,16 +62,16 @@ def test_variable_name_error():
     assert variable_name_error("pics") is not None
 
 
-def test_markdown_name_error(tmp_path: Path):
-    (tmp_path / "exame local.md").write_text("", encoding="utf-8")
-    assert markdown_name_error(tmp_path, "conclusao") is None
-    assert "Já existe" in (markdown_name_error(tmp_path, "Exame Local") or "")
-    assert "exame_local" in (markdown_name_error(tmp_path, "exame_local") or "")
-    assert markdown_name_error(tmp_path, "a/b") is not None
-    assert markdown_name_error(tmp_path, "2026") is not None
-    current = tmp_path / "exame local.md"
-    assert markdown_name_error(tmp_path, "exame_local", current) is None
-    assert text_variable(current) == "exame_local"
+def test_markdown_name_error():
+    names = ["exame local.md"]
+    assert markdown_name_error(names, "conclusao") is None
+    assert "Já existe" in (markdown_name_error(names, "Exame Local") or "")
+    assert "exame_local" in (markdown_name_error(names, "exame_local") or "")
+    assert markdown_name_error(names, "a/b") is not None
+    assert markdown_name_error(names, "2026") is not None
+    assert markdown_name_error(names, "exame_local", "exame local.md") is None
+    assert ".md" not in (markdown_name_error(names, "exame local") or "")
+    assert text_variable("exame local.md") == "exame_local"
 
 
 def test_context_folder(tmp_path: Path):
@@ -89,33 +100,43 @@ def test_models_need_templates_folder():
 def test_copy_model_to_project(tmp_path: Path):
     _setup_models(tmp_path)
     assert list_templates() == ["local", "vazio"]
-    assert [p.name for p in model_files("local")] == ["context.txt", "laudo.md"]
+    assert model_files("local") == ["laudo.md", "variaveis.json"]
 
     project = tmp_path / "caso"
     project.mkdir()
-    (project / "laudo.md").write_text("meu texto", encoding="utf-8")
-    copied = copy_model_to_project("local", project, overwrite=False)
-    assert [p.name for p in copied] == ["context.txt"]
-    assert (project / "laudo.md").read_text(encoding="utf-8") == "meu texto"
+    store = LauFile(project)
+    store.update({"laudo.md": "meu texto"})
+    (tmp_path / "modelos" / "local" / "dados.json").write_text("[]", encoding="utf-8")
+    assert existing_model_files("local", project) == ["laudo.md"]
+    assert copy_model_to_project("local", project, overwrite=False) == ["dados.json", "variaveis.json"]
+    assert store.read_text("laudo.md") == "meu texto"
     assert read_template_name(project) == "local"
+    assert store.read_text("dados.json") == "[]"
 
     copy_model_to_project("local", project)
-    assert (project / "laudo.md").read_text(encoding="utf-8") == "texto do modelo"
-    assert not (project / "template.docx").exists()
+    assert store.read_text("laudo.md") == "texto do modelo"
+    assert not (project / "template.docx").exists() and not (project / "laudo.md").exists()
 
 
 def test_save_project_as_model(tmp_path: Path):
     templates = _setup_models(tmp_path)
     project = tmp_path / "caso"
-    (project / "context").mkdir(parents=True)
-    (project / "context" / "novo.md").write_text("novo", encoding="utf-8")
-    (project / "context" / "context.txt").write_text("b = 2\n", encoding="utf-8")
-    (project / "context" / "dados.json").write_text("{}", encoding="utf-8")
+    project.mkdir()
+    LauFile(project).update({"novo.md": "novo", "context.txt": "b = 2\n"})
+    (project / "dados.json").write_text("{}", encoding="utf-8")
 
-    copied = save_project_as_model(project, "outro")
-    assert sorted(p.name for p in copied) == ["context.txt", "novo.md"]
-    assert (templates / "outro" / "novo.md").read_text(encoding="utf-8") == "novo"
+    assert save_project_as_model(project, "outro") == ["novo.md", "variaveis.json"]
+    assert LauFile(templates / "outro").read_text("novo.md") == "novo"
     assert not (templates / "outro" / "dados.json").exists()
+    assert model_files("outro") == ["novo.md", "variaveis.json"]
+    assert model_text_names("outro") == ["novo.md", "variaveis.json"]
+    assert model_text_names("inexistente") == []
+
+    # a shared model that still has loose files stays that way
+    save_project_as_model(project, "local")
+    assert (templates / "local" / "novo.md").read_text(encoding="utf-8") == "novo"
+    assert (templates / "local" / "laudo.md").is_file()
+    assert not (templates / "local" / "context.zip").exists()
 
     with pytest.raises(ProjectFileError, match="inválido"):
         save_project_as_model(project, "../fora")
@@ -130,7 +151,7 @@ def test_cli_init_copies_model_files(tmp_path: Path):
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert (project / "laudo.md").read_text(encoding="utf-8") == "texto do modelo"
+    assert LauFile(project).read_text("laudo.md") == "texto do modelo"
     assert read_template_name(project) == "local"
 
 
@@ -154,47 +175,266 @@ def qapp(monkeypatch: pytest.MonkeyPatch):
 def test_project_editor_edits_files(tmp_path: Path, qapp):
     from laudo.gui.project_editor import ProjectEditor
 
-    (tmp_path / "context.txt").write_text("# vars\nautor = Fulano\n", encoding="utf-8")
-    (tmp_path / "b.md").write_text("texto b\n", encoding="utf-8")
-    (tmp_path / "a.md").write_text("texto a\n", encoding="utf-8")
+    store = LauFile(tmp_path)
+    store.update({"context.txt": "# vars\nautor = Fulano\n", "b.md": "texto b\n", "a.md": "texto a\n"})
 
     editor = ProjectEditor()
     editor.load(tmp_path)
     qapp.processEvents()
     assert not editor.is_dirty()
-    assert [e.path.name for e in editor._entries] == ["a.md", "b.md"]
-    assert editor.text_page.title.text() == "a.md"
+    assert editor.text_names() == ["a.md", "b.md"]
+    assert editor.text_page.title.text() == "a"  # the extension is internal
+    assert [editor.list.item(i).text() for i in (2, 3)] == ["a", "b"]
+    assert editor.vars_form.names() == ["autor"]
 
     editor.text_page.editor.appendPlainText("mais")
-    editor.vars_form.add_row("titulo", "Exame")
-    assert editor.modified_files() == ["context.txt", "a.md"]
+    editor.vars_form.add_row("titulo", Variable("texto", "Exame"))
+    assert editor.modified_files() == ["variaveis.json", "a.md"]
 
-    saved = editor.save_all()
-    assert {p.name for p in saved} == {"context.txt", "a.md"}
+    assert editor.save_all() == ["variaveis.json", "a.md"]
     assert not editor.is_dirty()
-    assert (tmp_path / "a.md").read_text(encoding="utf-8") == "texto a\n\nmais"
-    assert (tmp_path / "context.txt").read_text(encoding="utf-8") == "# vars\nautor = Fulano\ntitulo = Exame\n"
+    assert store.read_text("a.md") == "texto a\n\nmais"
+    assert store.read_text("b.md") == "texto b\n"
+    assert read_variables(tmp_path) == {
+        "autor": Variable("texto", "Fulano", "vars"), "titulo": Variable("texto", "Exame"),
+    }
 
-    editor.vars_form.add_row("1x", "y")
+    editor.vars_form.add_row("1x", Variable("texto", "y"))
     with pytest.raises(ProjectFileError):
         editor.save_all()
+
+
+def _wait(qapp, condition) -> None:
+    end = time.monotonic() + 10
+    while not condition() and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert condition()
 
 
 def test_project_editor_follows_disk(tmp_path: Path, qapp):
     from laudo.gui.project_editor import ProjectEditor
 
-    (tmp_path / "a.md").write_text("v1", encoding="utf-8")
+    store = LauFile(tmp_path)
+    store.update({"a.md": "v1"})
     editor = ProjectEditor()
     editor.load(tmp_path)
 
-    (tmp_path / "novo.md").write_text("x", encoding="utf-8")
-    (tmp_path / "a.md").write_text("v2", encoding="utf-8")
-    editor._sync_files()
-    editor._on_file_changed(str(tmp_path / "a.md"))
-    assert [e.path.name for e in editor._entries] == ["a.md", "novo.md"]
+    # through the real file watcher, twice: replacing the zip must not drop it from the watcher
+    store.update({"a.md": "v2", "novo.md": "x", "context.txt": "k = v\n"})
+    _wait(qapp, lambda: editor.text_names() == ["a.md", "novo.md"])
     assert editor._entries[0].document.toPlainText() == "v2"
+    assert editor.vars_form.names() == ["k"]
     assert not editor.is_dirty()
+    store.update({"novo.md": None})
+    _wait(qapp, lambda: editor.text_names() == ["a.md"])
 
-    (tmp_path / "novo.md").unlink()
-    editor._sync_files()
-    assert [e.path.name for e in editor._entries] == ["a.md"]
+    editor.text_page.editor.setPlainText("descartar")
+    editor._entries[0].document.setModified(True)
+    editor.reload_from_disk(discard=True)
+    assert editor._entries[0].document.toPlainText() == "v2" and not editor.is_dirty()
+
+
+def test_project_editor_follows_ai_session(tmp_path: Path, qapp):
+    from laudo.ai import prepare_session, work_dir
+    from laudo.gui.project_editor import ProjectEditor
+
+    store = LauFile(tmp_path)
+    store.update({"a.md": "v1"})
+    editor = ProjectEditor()
+    editor.load(tmp_path)
+    prepare_session(tmp_path, config=Config(ai_command=f'"{sys.executable}" {{prompt}}'))
+    editor.reload_from_disk()
+    work = work_dir(tmp_path) / "a.md"
+
+    work.write_text("da IA", encoding="utf-8")
+    _wait(qapp, lambda: editor._entries[0].document.toPlainText() == "da IA")
+    assert store.read_text("a.md") == "da IA"
+
+    editor.text_page.editor.appendPlainText("do perito")
+    editor.save_all()
+    assert work.read_text(encoding="utf-8") == "da IA\ndo perito"
+
+
+def test_project_editor_new_rename_delete(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from laudo.gui.project_editor import ProjectEditor
+
+    store = LauFile(tmp_path)
+    store.update({"a.md": "x"})
+    editor = ProjectEditor()
+    editor.load(tmp_path)
+
+    monkeypatch.setattr(editor, "_ask_name", lambda *_a: "b.md")
+    editor.new_text()
+    assert store.text_names() == ["a.md", "b.md"] and editor.current_text() == "b.md"
+    monkeypatch.setattr(editor, "_ask_name", lambda *_a: "c d.md")
+    editor.rename_text()
+    assert store.text_names() == ["a.md", "c d.md"] and editor.current_text() == "c d.md"
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes)
+    trashed: list[tuple[str, bytes]] = []
+    monkeypatch.setattr(editor, "_copy_to_trash", lambda name, data: trashed.append((name, data)) or True)
+    editor.delete_text()
+    assert store.text_names() == ["a.md"] == editor.text_names()
+    assert trashed == [("c d.md", b"")]
+
+
+def test_window_documents_open_from_the_zip(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch):
+    from docx import Document
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+
+    Document().save(str(tmp_path / "template.docx"))
+    lau = LauFile(tmp_path / "caso.lau")
+    lau.create()
+    opened: list[Path] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())) or True)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes)
+    window = MainWindow(lau.path)
+    try:
+        window._on_edit_tables()  # does not exist yet: created inside context.zip
+        window._on_edit_template()
+        assert [p.name for p in opened] == ["tabelas.docx", "template.docx"]
+        assert all(p.parent == lau.documents_dir for p in opened)
+        assert not (tmp_path / "tabelas.docx").exists() and not (tmp_path / "template.docx").exists()
+
+        # what is saved in Word reaches the zip through the watcher
+        doc = Document(str(opened[1]))
+        doc.add_paragraph("editado no Word")
+        doc.save(str(opened[1]))
+        expected = opened[1].read_bytes()
+
+        def in_zip() -> bytes:
+            import zipfile
+
+            with zipfile.ZipFile(lau.path) as zf:
+                return zf.read("template.docx")
+
+        _wait(qapp, lambda: in_zip() == expected)
+    finally:
+        window.agent_api.stop()
+        window.close()
+
+
+def test_window_opens_lau_files(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch):
+    from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+
+    yes, asked, errors = QMessageBox.StandardButton.Yes, [], []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: asked.append(a[2]) or yes)
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: errors.append(a[2]))
+    monkeypatch.setattr(QMessageBox, "information", lambda *a: errors.append(a[2]))
+    empty = tmp_path / "vazia"
+    empty.mkdir()
+    (empty / "LEIAME.md").write_text("nada a ver", encoding="utf-8")
+    monkeypatch.chdir(empty)
+    window = MainWindow()  # started from the applications menu: opens nothing, asks nothing
+    try:
+        assert window._project_path is None and asked == [] and not window.editor.isEnabled()
+        window._on_gen()
+        assert "Nenhum laudo aberto" in errors.pop()
+
+        # new file, next to its photos
+        case = tmp_path / "caso"
+        (case / "fotos").mkdir(parents=True)
+        Image.new("RGB", (10, 10)).save(case / "fotos" / "sala.png")
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(case / "a"), ""))
+        window._on_new_lau()
+        assert window._project_path == case / "a.lau" and window.editor.isEnabled()
+        assert [p.refname for p in window.editor.text_page.editor.sources.pics()] == ["sala"]
+        assert "a.lau" in window.windowTitle()
+        window._on_new_lau()  # never overwrites
+        assert "Já existe" in errors.pop()
+
+        # several files in the folder: asks which one
+        LauFile(case / "b.lau").create()
+        LauFile(case / "b.lau").update({"b.md": "B", "dados.json": "{}"})
+        monkeypatch.setattr(QInputDialog, "getItem", lambda *_a: ("b.lau", True))
+        window._open_path(case)
+        assert window.editor.text_names() == ["b.md", "dados.json"]
+
+        # moved while open: saving must not create another, incomplete, file
+        window.editor.text_page.editor.setPlainText("mudou")
+        window.editor._entries[0].document.setModified(True)
+        (case / "b.lau").rename(tmp_path / "b.lau")
+        with pytest.raises(ProjectFileError, match="não existe mais"):
+            window.editor.save_all()
+        assert window.editor.is_dirty() and not (case / "b.lau").exists()
+
+        # older project: converted after asking
+        old = tmp_path / "antigo"
+        old.mkdir()
+        (old / "laudo.md").write_text("texto", encoding="utf-8")
+        window._open_path(old)
+        assert "formato antigo" in asked[-1]
+        assert window._project_path == old / "antigo.lau" and window.editor.text_names() == ["laudo.md"]
+        assert not (old / "laudo.md").exists()
+
+        (tmp_path / "ruim.lau").write_bytes(b"x")
+        window._open_path(tmp_path / "ruim.lau")
+        assert "ruim.lau" in errors.pop() and window._project_path is None
+    finally:
+        window.agent_api.stop()
+        window.close()
+
+
+def test_variables_form_types(qapp):
+    from laudo.gui.variables_form import VariablesForm
+
+    form = VariablesForm()
+    form.set_variables({"pessoas": Variable("texto", "Ana, Rui", "quem estava"), "n": Variable("texto", "2")})
+    pessoas, n = form._rows
+    pessoas.set_kind("lista")
+    n.set_kind("inteiro")
+    ok = form.add_row("ok")
+    ok.set_kind("logico")
+    ok.bool_combo.setCurrentText("Sim")
+    form.add_row("quando", Variable("data", ""))
+    form.add_row()  # blank rows are ignored
+    assert form.variables() == {
+        "pessoas": Variable("lista", ["Ana", "Rui"], "quem estava"),
+        "n": Variable("inteiro", 2),
+        "ok": Variable("logico", True),
+        "quando": Variable("data", ""),
+    }
+    assert pessoas.multi_edit.isVisibleTo(pessoas) and not pessoas.line_edit.isVisibleTo(pessoas)
+    pessoas.set_kind("texto")
+    assert pessoas.variable().value == "Ana, Rui"
+    n.line_edit.setText("dois")
+    with pytest.raises(ProjectFileError, match="n: Não é um número inteiro"):
+        form.variables()
+
+
+def test_window_leaves_only_the_lau_file(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch):
+    from docx import Document
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+
+    from laudo.gui.main_window import MainWindow
+
+    lau = LauFile(tmp_path / "caso.lau")
+    docx = tmp_path / "x.docx"
+    Document().save(str(docx))
+    lau.update({"a.md": "x", "template.docx": docx.read_bytes()})
+    docx.unlink()
+    old = tmp_path / ".laudo" / "contexto-antigo" / "context.txt"
+    old.parent.mkdir(parents=True)
+    old.write_text("a = 1", encoding="utf-8")
+    opened: list[Path] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(Path(QUrl.toLocalFile(url))) or True)
+    window = MainWindow(lau.path)
+    assert [p.name for p in tmp_path.iterdir()] == ["caso.lau"]
+    window._on_edit_template()
+    assert opened == [lau.documents_dir / "template.docx"] and opened[0].is_file()
+    document = Document(str(opened[0]))
+    document.add_paragraph("editado")
+    document.save(str(opened[0]))
+    window.close()  # takes the last changes
+    assert [p.name for p in tmp_path.iterdir()] == ["caso.lau"]
+    current = lau.document_path("template.docx")
+    assert current is not None and Document(str(current)).paragraphs[-1].text == "editado"

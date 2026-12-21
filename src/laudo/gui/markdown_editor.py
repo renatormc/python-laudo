@@ -33,9 +33,9 @@ class InsertSources:
 def load_pics(project: Path) -> list[PicItem]:
     """Pictures of ``fotos/`` with group and caption (no thumbnails are generated)."""
     from .. import db
-    from ..images import list_images
+    from ..images import fotos_dir, list_images
 
-    fotos = project / "fotos"
+    fotos = fotos_dir(project)
     images = list_images(project)
     if not images:
         return []
@@ -53,10 +53,10 @@ def load_tables(project: Path) -> tuple[list[str], str | None]:
     """Titles of the tables in ``tabelas.docx``, or an explanation of why there are none."""
     from ..globals.table_func import TABLES_FILENAME, find_tables_file, table_titles
 
-    path = find_tables_file(project)
-    if path is None:
-        return [], f"{TABLES_FILENAME} não existe (use Editar tabelas)"
     try:
+        path = find_tables_file(project)
+        if path is None:
+            return [], f"{TABLES_FILENAME} não existe (use Editar tabelas)"
         titles = table_titles(path)
     except Exception as e:  # noqa: BLE001 - a broken file must not break the menu
         return [], f"erro ao ler {TABLES_FILENAME}: {e}"
@@ -189,7 +189,7 @@ class MarkdownEdit(QPlainTextEdit):
     def _variables_menu(self, menu: QMenu) -> None:
         names = self.sources.variables()
         if not names:
-            _placeholder(menu, "nenhuma variável no context.txt")
+            _placeholder(menu, "nenhuma variável no laudo")
             return
         for name in names:
             action = menu.addAction(name)

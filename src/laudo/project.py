@@ -1,31 +1,36 @@
-"""``Project``: object-oriented facade over a laudo project folder, for library use."""
+"""``Project``: object-oriented facade over a ``.lau`` file, for library use."""
 
+import zipfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from . import captions as _captions
+from . import photos as _photos
 from .captions import Photo, UpdateValue
 from .config import Config, default_compile_paths, default_output
+from .lau_file import TABLES_DOCX, TEMPLATE_DOCX, LauFile, existing_project, lau_path
 from .errors import LaudoError
-from .project_files import (
-    context_folder,
-    markdown_files,
-    markdown_name_error,
-    read_context_txt,
-    text_variable,
-    write_context_txt,
-)
+from .project_files import markdown_name_error, read_variables, text_variable, write_variables
+from .variables import JsonValue, make_variable, plain_values
 from .template import get_template
 
 
+def _file_name(name: str) -> str:
+    return name if name.endswith(".md") else f"{name}.md"
+
+
 class Project:
-    """A laudo project folder (texts ``.md``, ``context.txt``, ``fotos/``, template).
+    """A laudo: a ``.lau`` file (texts, variables, captions, template and tables) and its photos,
+    in the ``fotos/`` next to it or inside it.
+
+    ``source`` is the ``.lau`` file (created on the first write when it does not exist) or a folder
+    with a single one.
 
     Example::
 
         from laudo import Project
 
-        proj = Project("meu_laudo")
+        proj = Project("meu_laudo/caso.lau")
         proj.set_caption("sala", "Vista geral da sala")
         proj.generate()
 
@@ -35,100 +40,130 @@ class Project:
     running the process.
     """
 
-    def __init__(self, folder: str | Path, *, config: Config | None = None) -> None:
-        self.folder = Path(folder)
+    def __init__(self, source: str | Path, *, config: Config | None = None) -> None:
+        self.path = lau_path(existing_project(source))
         self.config = config
-        if not self.folder.is_dir():
-            raise LaudoError(f"Pasta não encontrada: {self.folder}")
 
     def __repr__(self) -> str:
-        return f"Project({str(self.folder)!r})"
+        return f"Project({str(self.path)!r})"
 
     # ------------------------------------------------------------ files
     @property
-    def context_folder(self) -> Path:
-        """Where ``context.txt`` and the ``.md`` texts live (``context/`` when it exists)."""
-        return context_folder(self.folder)
+    def folder(self) -> Path:
+        """The folder of the ``.lau`` file, where ``fotos/`` is."""
+        return self.path.parent
 
     def template_path(self) -> Path:
         """Template used by ``generate`` (see "Template Resolution")."""
-        return get_template("template", self.folder, self.config)
+        return get_template("template", self.path, self.config)
 
-    def variables(self) -> dict[str, str]:
-        """Variables of ``context.txt``."""
-        return read_context_txt(self.context_folder)
+    def set_template(self, source: str | Path) -> None:
+        """Put a copy of ``source`` in the project as its ``template.docx``."""
+        self._set_document(TEMPLATE_DOCX, Path(source))
 
-    def set_variables(self, variables: Mapping[str, str]) -> Path:
-        """Rewrite ``context.txt`` with exactly ``variables``, keeping comments and order."""
-        return write_context_txt(self.context_folder, dict(variables))
+    def set_tables(self, source: str | Path) -> None:
+        """Put a copy of ``source`` in the project as its ``tabelas.docx``."""
+        self._set_document(TABLES_DOCX, Path(source))
 
-    def update_variables(self, **changes: str) -> Path:
+    def _set_document(self, name: str, source: Path) -> None:
+        if not source.is_file():
+            raise LaudoError(f"Arquivo não encontrado: {source}")
+        if source.suffix.lower() != ".docx" or not zipfile.is_zipfile(source):
+            raise LaudoError(f"Não é um documento .docx: {source}")
+        LauFile(self.path).update({name: source.read_bytes()})
+
+    def variables(self) -> dict[str, JsonValue]:
+        """``{name: value}`` of the variables."""
+        return plain_values(read_variables(self.path))
+
+    def set_variables(self, variables: Mapping[str, JsonValue]) -> None:
+        """Replace all the variables. Existing ones keep their type and description when the new
+        value fits; otherwise the type is that of the value."""
+        current = read_variables(self.path)
+        write_variables(self.path, {n: make_variable(v, current.get(n)) for n, v in variables.items()})
+
+    def update_variables(self, **changes: JsonValue) -> None:
         """Add or change some variables, keeping the others."""
-        merged = self.variables()
-        merged.update(changes)
-        return write_context_txt(self.context_folder, merged)
+        self.set_variables({**self.variables(), **changes})
 
-    def texts(self) -> dict[str, Path]:
-        """``{variable name: .md path}`` of the project's texts."""
-        return {text_variable(p): p for p in markdown_files(self.context_folder)}
-
-    def _text_path(self, name: str) -> Path:
-        stem = name[:-3] if name.endswith(".md") else name
-        return self.context_folder / f"{stem}.md"
+    def texts(self) -> dict[str, str]:
+        """``{variable name: file name in the .lau file}`` of the project's texts."""
+        return {text_variable(n): n for n in LauFile(self.path).text_names()}
 
     def read_text(self, name: str) -> str:
         """Content of ``<name>.md`` (``name`` with or without ``.md``)."""
-        path = self._text_path(name)
-        if not path.is_file():
-            raise LaudoError(f"Texto não encontrado: {path.name}")
-        return path.read_text(encoding="utf-8")
+        file_name = _file_name(name)
+        text = LauFile(self.path).read_text(file_name)
+        if text is None:
+            raise LaudoError(f"Texto não encontrado: {file_name}")
+        return text
 
-    def write_text(self, name: str, content: str) -> Path:
+    def write_text(self, name: str, content: str) -> None:
         """Create or overwrite ``<name>.md``; new names follow the same rules as the GUI."""
-        path = self._text_path(name)
-        if not path.is_file():
-            error = markdown_name_error(self.context_folder, path.stem)
+        store = LauFile(self.path)
+        file_name = _file_name(name)
+        existing = store.text_names()
+        if file_name not in existing:
+            error = markdown_name_error(existing, Path(file_name).stem)
             if error:
                 raise LaudoError(error)
-        path.write_text(content, encoding="utf-8")
-        return path
+        store.update({file_name: content})
 
     # ------------------------------------------------------------ photos
     def photos(self, group: str | None = None) -> list[Photo]:
-        return _captions.list_photos(self.folder, group)
+        return _captions.list_photos(self.path, group)
 
     def groups(self) -> list[str]:
-        return _captions.list_groups(self.folder)
+        return _captions.list_groups(self.path)
 
     def photo(self, name: str) -> Photo:
-        return _captions.get_photo(self.folder, name)
+        return _captions.get_photo(self.path, name)
 
     def caption(self, name: str) -> str:
-        return _captions.get_caption(self.folder, name)
+        return _captions.get_caption(self.path, name)
 
     def set_caption(self, name: str, caption: str | None = None, *, label: str | None = None) -> Photo:
-        return _captions.set_caption(self.folder, name, caption, label=label)
+        return _captions.set_caption(self.path, name, caption, label=label)
 
     def set_captions(
         self, updates: Mapping[str, UpdateValue] | Iterable[tuple[str, UpdateValue]]
     ) -> list[Photo]:
-        return _captions.set_captions(self.folder, updates)
+        return _captions.set_captions(self.path, updates)
 
     def clear_caption(self, name: str) -> Photo:
-        return _captions.clear_caption(self.folder, name)
+        return _captions.clear_caption(self.path, name)
 
     def missing_captions(self, group: str | None = None) -> list[Photo]:
-        return _captions.missing_captions(self.folder, group)
+        return _captions.missing_captions(self.path, group)
 
     def export_captions(self, group: str | None = None) -> dict[str, dict[str, str]]:
-        return _captions.export_captions(self.folder, group)
+        return _captions.export_captions(self.path, group)
+
+    @property
+    def photos_inside(self) -> bool:
+        """Whether the photos are inside the ``.lau`` file, instead of in the ``fotos/`` folder."""
+        return _photos.photos_inside(self.path)
+
+    def import_photos(self) -> None:
+        """Move the photos of the ``fotos/`` folder into the ``.lau`` file and use them from there. The
+        folder is kept only when other ``.lau`` files use it."""
+        _photos.import_photos(self.path)
+
+    def export_photos(self) -> None:
+        """Move the photos out of the ``.lau`` file, to the ``fotos/`` folder next to it."""
+        _photos.export_photos(self.path)
+
+    def add_photos(self, files: Iterable[str | Path], group: str = "") -> list[Photo]:
+        """Copy image files to a group. Repeated names get a number."""
+        added = _photos.add_photos(self.path, [Path(f) for f in files], group)
+        return [self.photo(path.stem) for path in added]
 
     # ------------------------------------------------------------ generation
     def context(self) -> dict[str, object]:
         """Context passed to the template (variables, texts, ``pics``)."""
         from .core import _build_context
 
-        return _build_context(self.folder).ctx
+        return _build_context(self.path).ctx
 
     def generate(
         self,
@@ -143,14 +178,14 @@ class Project:
         """
         from . import convert
 
-        out = output if output is not None else default_output(self.folder, False, self.config)
-        return convert(self.folder, out, template=template, pos_edit=pos_edit, config=self.config)
+        out = output if output is not None else default_output(self.path, False, self.config)
+        return convert(self.path, out, template=template, pos_edit=pos_edit, config=self.config)
 
     def compile(self, source: str | Path | None = None, output: str | Path | None = None) -> Path:
         """Number the ``${...}`` references of a ``.docx`` generated with ``pos_edit=True``."""
         from . import compile_document
 
-        default_source, default_out = default_compile_paths(self.folder, False, self.config)
+        default_source, default_out = default_compile_paths(self.path, False, self.config)
         return compile_document(
             source if source is not None else default_source,
             output if output is not None else default_out,

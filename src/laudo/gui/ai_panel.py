@@ -1,5 +1,5 @@
 """Panel of the AI agent: the agent (Claude Code, opencode, Antigravity CLI) runs in a terminal
-inside the window, in the project folder, already instructed about the laudo markup."""
+inside the window, in the folder of the project, already instructed about the laudo markup."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -8,8 +8,10 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..ai import AI_LABELS, AI_PRESETS, DEFAULT_AI_TOOL, prepare_session
+from ..lau_file import project_dir
 from ..config import load_config, save_config
 from ..errors import LaudoError
+from . import theme
 from .terminal_widget import TerminalWidget
 
 _CUSTOM = "__custom__"
@@ -17,18 +19,19 @@ _CUSTOM = "__custom__"
 
 class AiPanel(QWidget):
     request_start = Signal()  # the user clicked Iniciar: the window saves the texts and calls start()
-    finished = Signal(Path)  # the agent exited; the folder of its session
+    finished = Signal(Path)  # the agent exited; the project of its session
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self._folder: Path | None = None
+        self._project: Path | None = None
 
         self.tool_combo = QComboBox()
         self.tool_combo.setToolTip("Agente usado nesta pasta (Configurações → Preferências define o padrão)")
         self.start_button = QPushButton("Iniciar")
+        theme.set_role(self.start_button, "primary")
         self.start_button.clicked.connect(self._on_button)
         self.status = QLabel()
-        self.status.setStyleSheet("color: gray;")
+        theme.set_role(self.status, "muted")
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
@@ -42,7 +45,7 @@ class AiPanel(QWidget):
         self.terminal.show_message("Clique em Iniciar para abrir o agente de IA nesta pasta.")
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(4, 4, 10, 10)
         layout.addLayout(header)
         layout.addWidget(self.terminal, 1)
         self.reload_tools()
@@ -67,10 +70,10 @@ class AiPanel(QWidget):
         return self.terminal.is_running()
 
     @property
-    def folder(self) -> Path | None:
-        return self._folder
+    def project(self) -> Path | None:
+        return self._project
 
-    def start(self, folder: Path, api_url: str | None = None) -> bool:
+    def start(self, project: Path, api_url: str | None = None) -> bool:
         """Write the instructions and the backup and start the agent in the terminal;
         ``api_url`` is the editor API the instructions describe (gui/agent_api.py)."""
         config = load_config()
@@ -82,12 +85,12 @@ class AiPanel(QWidget):
                 except Exception:  # noqa: BLE001 - not being able to remember it is not an error
                     pass
             config = replace(config, ai_tool=tool, ai_command="")
-        command = prepare_session(folder, config=config, api_url=api_url)
-        self.terminal.start(command, folder.resolve())
-        self._folder = folder
+        command = prepare_session(project, config=config, api_url=api_url)
+        self.terminal.start(command, project_dir(project.resolve()))
+        self._project = project
         self.tool_combo.setEnabled(False)
         self.start_button.setText("Encerrar")
-        self.status.setText(str(folder))
+        self.status.setText(project.name)
         self.terminal.setFocus()
         return True
 
@@ -107,6 +110,6 @@ class AiPanel(QWidget):
         self.start_button.setText("Iniciar")
         self.status.setText("Sessão encerrada.")
         self.terminal.show_message("Sessão encerrada. Clique em Iniciar para abrir outra.")
-        folder, self._folder = self._folder, None
-        if folder is not None:
-            self.finished.emit(folder)
+        project, self._project = self._project, None
+        if project is not None:
+            self.finished.emit(project)

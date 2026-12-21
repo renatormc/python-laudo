@@ -1,24 +1,35 @@
 from pathlib import Path
 
 from laudo.config import Config, load_config
+from laudo.lau_file import DOCUMENTS, LauFile, project_dir
 from laudo.errors import TemplateNotFoundError
+from laudo.project_files import read_template_name
 
 
 BUILTIN_TEMPLATES_DIR = Path(__file__).parent / "templates"
 
 
 def get_template(name: str, workdir: Path, config: Config | None = None) -> Path:
-    """Resolve ``<name>.docx``; ``config`` (default: the user config file) gives the templates folder."""
+    """Resolve ``<name>.docx``; ``config`` (default: the user config file) gives the templates folder.
+
+    The project's own ``template.docx`` lives in the ``.lau`` file: the path is then its synced copy.
+    """
     searched: list[Path] = []
 
-    candidate = workdir / f"{name}.docx"
+    if f"{name}.docx" in DOCUMENTS:
+        lau = LauFile(workdir)
+        document = lau.document_path(f"{name}.docx")
+        if document is not None:
+            return document
+        searched.append(lau.path)
+
+    candidate = project_dir(workdir) / f"{name}.docx"
     if candidate.is_file():
         return candidate
     searched.append(candidate)
 
-    template_ref = workdir / ".laudo" / ".template"
-    if template_ref.is_file():
-        tpl_name = Path(template_ref.read_text(encoding="utf-8").strip()).stem
+    tpl_name = read_template_name(workdir)
+    if tpl_name is not None:
         templates_path = (config or load_config()).templates_path
         if templates_path is not None:
             if templates_path.is_dir():

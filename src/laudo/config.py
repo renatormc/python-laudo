@@ -6,9 +6,11 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from .errors import LaudoError
+from .lau_file import lau_path, project_dir
 
 DEFAULT_OUTPUT_NAME = "laudo"
 FOLDER_PLACEHOLDER = "{pasta}"
+FILE_PLACEHOLDER = "{arquivo}"
 MIN_EDITOR_FONT_SIZE = 6
 MAX_EDITOR_FONT_SIZE = 72
 _DOC_SUFFIXES = (".docx", ".odt", ".pdf")
@@ -116,25 +118,28 @@ def _strip_doc_suffix(name: str) -> str:
 
 def validate_output_name(name: str) -> None:
     stem = _strip_doc_suffix(name.strip())
-    if not stem.replace(FOLDER_PLACEHOLDER, "x").strip():
+    if not stem.replace(FOLDER_PLACEHOLDER, "x").replace(FILE_PLACEHOLDER, "x").strip():
         raise LaudoError("O nome do arquivo gerado não pode ficar vazio.")
     bad = sorted(_INVALID_NAME_CHARS & set(stem))
     if bad:
         raise LaudoError(f"O nome do arquivo gerado não pode conter: {' '.join(bad)}")
 
 
-def output_stem(folder: Path, config: Config | None = None) -> str:
-    """Generated file name (no extension), with ``{pasta}`` replaced by the folder name."""
+def output_stem(project: Path, config: Config | None = None) -> str:
+    """Generated file name (no extension), with ``{pasta}`` replaced by the name of the folder and
+    ``{arquivo}`` by the name of the ``.lau`` file."""
     config = config or load_config()
     name = _strip_doc_suffix(config.output_name.strip()) or DEFAULT_OUTPUT_NAME
-    return name.replace(FOLDER_PLACEHOLDER, folder.resolve().name)
+    if FILE_PLACEHOLDER in name:
+        name = name.replace(FILE_PLACEHOLDER, lau_path(project).stem)
+    return name.replace(FOLDER_PLACEHOLDER, project_dir(project).resolve().name)
 
 
-def default_output(folder: Path, pdf: bool, config: Config | None = None) -> Path:
-    return folder / f"{output_stem(folder, config)}{'.pdf' if pdf else '.docx'}"
+def default_output(project: Path, pdf: bool, config: Config | None = None) -> Path:
+    return project_dir(project) / f"{output_stem(project, config)}{'.pdf' if pdf else '.docx'}"
 
 
-def default_compile_paths(folder: Path, pdf: bool, config: Config | None = None) -> tuple[Path, Path]:
+def default_compile_paths(project: Path, pdf: bool, config: Config | None = None) -> tuple[Path, Path]:
     """(source, output) for ``compile``: ``<name>.docx`` -> ``<name>-final.docx/.pdf``."""
-    stem = output_stem(folder, config)
+    stem, folder = output_stem(project, config), project_dir(project)
     return folder / f"{stem}.docx", folder / f"{stem}-final{'.pdf' if pdf else '.docx'}"

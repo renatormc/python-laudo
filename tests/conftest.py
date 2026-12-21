@@ -4,6 +4,8 @@ import pytest
 from PIL import Image
 from docx import Document
 
+from laudo.lau_file import LauFile
+
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -30,11 +32,13 @@ def sample_project(tmp_path: Path) -> Path:
     folder.mkdir()
 
     doc = Document()
-    doc.save(str(folder / "template.docx"))
+    doc.save(str(folder / "template.docx"))  # packed with the texts below
 
-    (folder / "intro.md").write_text("# Introduction\nHello world.", encoding="utf-8")
-    (folder / "chapter 1.md").write_text("## Chapter One\nContent here.", encoding="utf-8")
-    (folder / "context.txt").write_text("author = John Doe\ntitle = My Doc\n", encoding="utf-8")
+    LauFile(folder).update({
+        "intro.md": "# Introduction\nHello world.",
+        "chapter 1.md": "## Chapter One\nContent here.",
+        "context.txt": "author = John Doe\ntitle = My Doc\n",
+    })
 
     fotos = folder / "fotos"
     fotos.mkdir()

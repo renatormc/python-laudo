@@ -1,13 +1,13 @@
 import json
 import os
 import sys
+import tempfile
 import traceback
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QUrl, QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QColor, QFont, QIcon, QKeySequence, QPainter, QPaintEvent, QPalette, QPen, QPixmap
-from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtCore import QUrl, QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QColor, QIcon, QKeySequence, QPainter, QPaintEvent, QPen, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QSplitter,
+    QStackedWidget,
     QStatusBar,
     QToolBar,
     QVBoxLayout,
@@ -37,45 +37,31 @@ from typing import TYPE_CHECKING
 from ..ai import SessionCheck
 from ..config import Config, config_path, default_compile_paths, load_config
 from ..errors import LaudoError
+from ..lau_file import LAU_SUFFIX, TEMPLATE_DOCX, LauFile, display_name, find_lau_files, is_lau
 from ..reduce import DEFAULT_RESOLUTION, RESOLUTION_CHOICES
-from ..globals.table_func import TABLES_FILENAME, create_tables_file, find_tables_file
+from ..globals.table_func import TABLES_FILENAME, create_tables_file
 from ..project_files import (
-    context_folder,
     copy_model_to_project,
+    existing_model_files,
     list_templates,
     model_dir,
-    model_files,
+    model_text_names,
     project_model_files,
     read_template_name,
     save_project_as_model,
 )
 from .agent_api import AgentApi, JsonDict, Reply, flag
 from .ai_panel import AiPanel
-from .project_editor import ProjectEditor, editor_font
+from . import theme
+from .project_editor import ProjectEditor, default_editor_font, editor_font
 from .settings_dialog import SettingsDialog
 
 if TYPE_CHECKING:
-    from .caption_editor import CaptionEditor
+    from .image_editor import ImageEditor
 
 ASSETS_DIR = Path(__file__).parent / "assets"
-ICONS_DIR = ASSETS_DIR / "icons"
 APP_ICON = ASSETS_DIR / "icon.png"
 USER_GUIDE_URL = "https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md"
-
-# icon name -> (color on light theme, color on dark theme)
-ICON_COLORS: dict[str, tuple[str, str]] = {
-    "gen": ("#1e7d32", "#66bb6a"),       # green
-    "compile": ("#00838f", "#4dd0e1"),   # teal
-    "captions": ("#1565c0", "#64b5f6"),  # blue
-    "vars": ("#6a1b9a", "#ba68c8"),      # purple
-    "context": ("#c62828", "#ef5350"),   # red
-    "reduce": ("#e65100", "#ffa726"),    # orange
-    "folder": ("#b8860b", "#ffca28"),    # amber
-    "settings": ("#546e7a", "#b0bec5"),  # blue-grey
-    "template": ("#283593", "#9fa8da"),  # indigo
-    "tables": ("#ad1457", "#f48fb1"),    # pink
-    "ai": ("#7b1fa2", "#ce93d8"),        # violet
-}
 
 
 def install_qt_translations(app: QApplication) -> None:
@@ -140,7 +126,7 @@ class Spinner(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         width = max(2, self.width() // 8)
         rect = QRectF(width, width, self.width() - 2 * width, self.height() - 2 * width)
-        color = self.palette().highlight().color()
+        color = QColor(theme.colors().accent)
         track = QColor(color)
         track.setAlpha(50)
         painter.setPen(QPen(track, width))
@@ -179,9 +165,11 @@ class ReduceImagesDialog(QDialog):
         self._folder = folder
 
         form = QFormLayout()
-        self.source_edit = QLineEdit(str(folder / "fotos"))
+        fotos = folder / "fotos"  # (it does not exist when the photos are inside the .lau file)
+        default = str(fotos) if fotos.is_dir() else ""
+        self.source_edit = QLineEdit(default)
         form.addRow("Origem:", self._path_row(self.source_edit, self._pick_source))
-        self.dest_edit = QLineEdit(str(folder / "fotos"))
+        self.dest_edit = QLineEdit(default)
         form.addRow("Destino:", self._path_row(self.dest_edit, self._pick_dest))
         self.max_combo = QComboBox()
         for r in RESOLUTION_CHOICES:
@@ -305,33 +293,73 @@ def _parse_caption_params(params: dict[str, str]) -> list[tuple[str, str | None,
     return items
 
 
+class TextDialog(QDialog):
+    """Long text to be read or copied (the context)."""
+
+    def __init__(self, title: str, text: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(820, 620)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.text = QPlainTextEdit(text)
+        self.text.setReadOnly(True)
+        self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.text.setFont(default_editor_font())
+        self.find_edit = QLineEdit()
+        self.find_edit.setPlaceholderText("Procurar (Enter = próximo)")
+        self.find_edit.addAction(theme.icon("search", theme.colors().muted), QLineEdit.ActionPosition.LeadingPosition)
+        self.find_edit.returnPressed.connect(self._find)
+        copy_btn = QPushButton("Copiar tudo")
+        copy_btn.setAutoDefault(False)
+        copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(text))
+        close_btn = QPushButton("Fechar")
+        close_btn.setAutoDefault(False)
+        close_btn.clicked.connect(self.close)
+        buttons = QHBoxLayout()
+        buttons.addWidget(copy_btn)
+        buttons.addStretch(1)
+        buttons.addWidget(close_btn)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.find_edit)
+        layout.addWidget(self.text, 1)
+        layout.addLayout(buttons)
+
+    def _find(self) -> None:
+        text = self.find_edit.text()
+        if text and not self.text.find(text):
+            self.text.moveCursor(QTextCursor.MoveOperation.Start)  # again from the top
+            self.text.find(text)
+
+
 class MainWindow(QMainWindow):
-    """Main window: editor of the project's .md files and context.txt, actions in the toolbar, log below."""
+    """Main window: editor of the project's texts and variables (a ``.lau`` file), actions in the toolbar.
+    Results and warnings are shown in dialogs; the status bar only has what needs no attention."""
 
     def __init__(self, path: Path | None = None):
         super().__init__()
         self._pool = QThreadPool.globalInstance()
         self._busy = False
         self._workers: set[_Worker] = set()
-        self._caption_editor: CaptionEditor | None = None
+        self._image_editor: ImageEditor | None = None
+        self._notice: QMessageBox | None = None
         self._busy_actions: list[QAction] = []
-        self._folder_path = Path.cwd()
+        self._project_path: Path | None = None  # the open .lau file
         self.agent_api = AgentApi(self)
         self._init_ui()
         self._apply_editor_font()
         self._setup_agent_api()
-        self._open_path(path or Path.cwd())
+        self._open_path(path)
 
     # ----------------------------------------------------------------- UI
     def _action(
-        self, text: str, slot: Callable[[], None], *, icon: str | QIcon | None = None,
+        self, text: str, slot: Callable[[], None], *, icon: str | None = None, short: str = "",
         shortcut: str | QKeySequence.StandardKey | None = None, tip: str | None = None, busy: bool = False,
     ) -> QAction:
         action = QAction(text, self)
-        if isinstance(icon, str):
-            action.setIcon(self._icon(icon))
-        elif icon is not None:
-            action.setIcon(icon)
+        if icon is not None:
+            action.setIcon(theme.icon(icon))
+            # toolbar text; the space keeps it away from the icon
+            action.setIconText(" " + (short or text.replace("&", "").rstrip("…")))
         if shortcut is not None:
             action.setShortcut(QKeySequence(shortcut))
         if tip:
@@ -344,40 +372,44 @@ class MainWindow(QMainWindow):
 
     def _init_ui(self) -> None:
         self.setWindowTitle("Laudo")
-        self.resize(1100, 720)
+        self.resize(1180, 760)
 
         a = self._action
         self.new_action = a("&Novo texto…", self._on_new_text, shortcut=QKeySequence.StandardKey.New,
-                            icon=QIcon.fromTheme("document-new"), busy=True, tip="Cria um arquivo .md na pasta")
-        self.open_folder_action = a("&Abrir pasta…", self._on_open_folder, shortcut=QKeySequence.StandardKey.Open,
-                                    icon="folder", busy=True)
+                            busy=True, tip="Cria um texto no laudo")
+        self.new_lau_action = a("Novo &laudo…", self._on_new_lau, shortcut="Ctrl+Shift+N", busy=True,
+                                tip="Cria um arquivo .lau. As fotos ficam na pasta fotos/ ao lado dele")
+        self.open_action = a("&Abrir laudo…", self._on_open, shortcut=QKeySequence.StandardKey.Open,
+                             icon="folder", short="Abrir", busy=True, tip="Abre um arquivo .lau")
+        self.import_action = a("&Converter pasta antiga…", self._on_import_folder, busy=True,
+                               tip="Reúne num arquivo .lau os arquivos soltos de um laudo feito em versão anterior")
         self.save_action = a("&Salvar", self._on_save, shortcut=QKeySequence.StandardKey.Save,
-                             icon=QIcon.fromTheme("document-save"), busy=True,
+                             icon="save", busy=True,
                              tip="Salva todos os arquivos alterados (Ctrl+S)")
         self.new_model_action = a("Novo a partir de &modelo…", self._on_new_from_model, busy=True,
-                                  tip="Copia os arquivos de um modelo compartilhado para esta pasta e seleciona o template")
+                                  tip="Copia os arquivos de um modelo compartilhado para este laudo e seleciona o template")
         self.save_model_action = a("Salvar como mo&delo…", self._on_save_as_model, busy=True,
-                                   tip="Copia os .md e o context.txt desta pasta para um modelo compartilhado")
+                                   tip="Copia os textos e as variáveis deste laudo para um modelo compartilhado")
         quit_action = a("Sai&r", self._quit, shortcut=QKeySequence.StandardKey.Quit)
 
-        self.gen_action = a("Gerar laudo", self._on_gen, icon="gen", shortcut="F5", busy=True,
+        self.gen_action = a("Gerar laudo", self._on_gen, shortcut="F5", busy=True,
                             tip="gen — salva e gera o docx/pdf (F5)")
-        self.compile_action = a("Substituir referências", self._on_compile, icon="compile", shortcut="F6", busy=True,
+        self.compile_action = a("Substituir referências", self._on_compile, icon="compile", short="Referências", shortcut="F6", busy=True,
                                 tip="compile — numera as referências ${...} de um laudo gerado com pós-edição\n"
                                     "(cria <nome>-final.docx, ou <nome>-final.pdf com PDF marcado)")
-        self.captions_action = a("Legendas", self._on_captions, icon="captions", busy=True,
-                                 tip="captions — editor de legendas das fotos")
+        self.captions_action = a("Imagens", self._on_captions, icon="captions", busy=True,
+                                 tip="captions — legendas das fotos, renomear e organizar em grupos")
         self.context_action = a("Contexto", self._on_context, icon="context", busy=True,
                                 tip="context — mostra tudo o que está disponível para o modelo")
-        self.template_action = a("Editar template", self._on_edit_template, icon="template", busy=True,
+        self.template_action = a("Editar template", self._on_edit_template, icon="template", short="Template", busy=True,
                                  tip="Abre no Word/LibreOffice o template.docx usado por este laudo\n"
-                                     "(o da pasta ou, se não houver, o do modelo compartilhado)")
-        self.tables_action = a("Editar tabelas", self._on_edit_tables, icon="tables", busy=True,
+                                     "(o do próprio laudo ou, se não houver, o do modelo compartilhado)")
+        self.tables_action = a("Editar tabelas", self._on_edit_tables, icon="tables", short="Tabelas", busy=True,
                                tip="Abre no Word/LibreOffice o tabelas.docx deste laudo (tabelas inseridas\n"
                                    "no texto com table(título)); se não existir, cria um com os estilos do template")
         self.ai_action = a("Agente de IA", self._on_ai, icon="ai", shortcut="Ctrl+Shift+I", busy=True,
                            tip="Abre o painel do agente de IA (Claude Code, opencode ou Antigravity) e o inicia\n"
-                               "nesta pasta, instruído a editar os textos e as legendas das fotos sem mexer em\n"
+                               "neste laudo, instruído a editar os textos e as legendas das fotos sem mexer em\n"
                                "seções, imagens, tabelas e referências")
         self.ai_check_action = a("Conferir marcações após a IA", self._on_ai_check, busy=True,
                                  tip="Compara os textos com o início da última sessão de IA e lista\n"
@@ -387,7 +419,7 @@ class MainWindow(QMainWindow):
         self.reduce_action = a("&Reduzir imagens…", self._on_reduce, icon="reduce", busy=True,
                                tip="reduce-images — reduz imagens de uma pasta ou dentro de um .docx/.odt")
         self.desktop_action = a("&Integrar ao sistema…", lambda: self._on_desktop(remove=False), busy=True,
-                                tip="install-desktop — 'Abrir no laudo' no menu de contexto das pastas e\n"
+                                tip="install-desktop — abre arquivos .lau com dois cliques ou pelo menu de contexto e põe\n"
                                     "'Laudo' no menu de aplicativos / Menu Iniciar")
         self.desktop_remove_action = a("Remover integração com o sistema…", lambda: self._on_desktop(remove=True),
                                        busy=True, tip="install-desktop --remove")
@@ -396,7 +428,9 @@ class MainWindow(QMainWindow):
 
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu("&Arquivo")
-        file_menu.addActions([self.new_action, self.open_folder_action, self.save_action])
+        file_menu.addActions([self.new_lau_action, self.open_action, self.import_action])
+        file_menu.addSeparator()
+        file_menu.addActions([self.new_action, self.save_action])
         file_menu.addSeparator()
         file_menu.addActions([self.new_model_action, self.save_model_action])
         file_menu.addSeparator()
@@ -421,18 +455,20 @@ class MainWindow(QMainWindow):
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         toolbar.setIconSize(QSize(18, 18))
+        toolbar.addAction(self.open_action)
         toolbar.addAction(self.save_action)
         toolbar.addSeparator()
         toolbar.addAction(self.gen_action)
+        gen_button = toolbar.widgetForAction(self.gen_action)
+        theme.set_role(gen_button, "primary")
         self.pdf_check = QCheckBox("PDF")
         self.pdf_check.setToolTip("Gerar PDF em vez de DOCX")
         self.pos_edit_check = QCheckBox("Pós-edição")
         self.pos_edit_check.setToolTip(
             "Mantém as marcações ${...} sem numerar, para editar o documento\n"
-            "e depois numerá-las com \"Substituir referências\""
+            "e depois numerá-las com \"Referências\""
         )
         for check in (self.pdf_check, self.pos_edit_check):
-            check.setContentsMargins(6, 0, 6, 0)
             toolbar.addWidget(check)
         toolbar.addAction(self.compile_action)
         toolbar.addSeparator()
@@ -449,30 +485,15 @@ class MainWindow(QMainWindow):
         self.editor.dirty_changed.connect(self._update_title)
         self.editor.message.connect(self._show_message)
 
-        self.output = QPlainTextEdit()
-        self.output.setReadOnly(True)
-        mono = QFont("monospace")
-        mono.setStyleHint(QFont.StyleHint.Monospace)
-        self.output.setFont(mono)
-        self.output.setPlaceholderText("Resultado das ações aparece aqui.")
-        # Terminal look, independent of the light/dark system theme.
-        self.output.setStyleSheet(
-            "QPlainTextEdit {"
-            " background-color: #1e1e1e; color: #d4d4d4;"
-            " selection-background-color: #264f78; selection-color: #ffffff;"
-            " border: 1px solid #3c3c3c; border-radius: 4px; padding: 6px;"
-            " }"
-        )
+        self.editor.notice.connect(lambda text: self._notify("Laudo", text))
 
-        splitter = QSplitter(Qt.Orientation.Vertical)
-        splitter.addWidget(self.editor)
-        splitter.addWidget(self.output)
-        splitter.setStretchFactor(0, 1)
-        splitter.setSizes([560, 110])
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self._welcome_page())
+        self.pages.addWidget(self.editor)
         central = QWidget()
         central_layout = QVBoxLayout(central)
-        central_layout.setContentsMargins(8, 4, 8, 4)
-        central_layout.addWidget(splitter)
+        central_layout.setContentsMargins(12, 12, 12, 10)
+        central_layout.addWidget(self.pages)
         self.setCentralWidget(central)
 
         self.ai_panel = AiPanel()
@@ -495,32 +516,31 @@ class MainWindow(QMainWindow):
         status.addPermanentWidget(self.folder_label)
         self.setStatusBar(status)
 
-    def _icon_color(self, name: str) -> str:
-        """Per-icon accent color; lighter shades on dark themes for contrast."""
-        colors = ICON_COLORS.get(name)
-        if colors is None:
-            return self.palette().color(QPalette.ColorRole.ButtonText).name()
-        dark = self.palette().color(QPalette.ColorRole.Button).lightness() < 128
-        return colors[1] if dark else colors[0]
-
-    def _icon(self, name: str) -> QIcon:
-        """Load a stroke SVG from assets/icons, tinted with its accent color."""
-        path = ICONS_DIR / f"{name}.svg"
-        if not path.is_file():
-            return QIcon()
-        color = self._icon_color(name)
-        data = path.read_text(encoding="utf-8").replace("currentColor", color).encode("utf-8")
-        renderer = QSvgRenderer(QByteArray(data))
-        icon = QIcon()
-        for size in (16, 18, 24, 32, 48):
-            pixmap = QPixmap(QSize(size, size) * self.devicePixelRatioF())
-            pixmap.setDevicePixelRatio(self.devicePixelRatioF())
-            pixmap.fill(Qt.GlobalColor.transparent)
-            painter = QPainter(pixmap)
-            renderer.render(painter, QRectF(0, 0, size, size))
-            painter.end()
-            icon.addPixmap(pixmap)
-        return icon
+    def _welcome_page(self) -> QWidget:
+        """Shown while no laudo is open."""
+        title = QLabel("Nenhum laudo aberto")
+        theme.set_role(title, "title")
+        hint = QLabel("Abra um arquivo .lau ou crie um novo. As fotos ficam na pasta fotos/ ao lado dele ou dentro dele.")
+        theme.set_role(hint, "muted")
+        open_btn = QPushButton("Abrir laudo…")
+        theme.set_role(open_btn, "primary")
+        open_btn.clicked.connect(self.open_action.trigger)
+        new_btn = QPushButton("Novo laudo…")
+        new_btn.clicked.connect(self.new_lau_action.trigger)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(open_btn)
+        buttons.addWidget(new_btn)
+        buttons.addStretch(1)
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(12)
+        layout.addStretch(1)
+        layout.addWidget(title, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(hint, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addLayout(buttons)
+        layout.addStretch(1)
+        return page
 
     def _quit(self) -> None:
         self.close()
@@ -532,20 +552,104 @@ class MainWindow(QMainWindow):
     def _show_message(self, text: str) -> None:
         self.status_label.setText(text)
 
-    def _update_title(self) -> None:
-        mark = "*" if self.editor.is_dirty() else ""
-        self.setWindowTitle(f"{self._folder_path.name or self._folder_path}{mark} — Laudo")
-        self.folder_label.setText(str(self._folder_path))
+    def _notify(self, title: str, text: str) -> None:
+        """Show a message without blocking the caller (the AI agent, a disk change). While it is open,
+        others are added to it instead of piling up dialogs."""
+        if self._notice is not None and self._notice.isVisible():
+            self._notice.setText(f"{self._notice.text()}\n\n{text}")
+            return
+        self._notice = self._message_box(title, text)
+        self._notice.open()
 
-    def _open_path(self, path: Path) -> None:
-        """Open a project folder, or the folder of a file (selecting it when it is a .md)."""
-        path = path.expanduser().resolve()
-        select = path if path.is_file() else None
-        folder = path.parent if path.is_file() else path
-        self._folder_path = folder
-        if folder.is_dir():
-            os.chdir(folder)
-        self.editor.load(context_folder(folder), select=select, project=folder)
+    def _message_box(self, title: str, text: str) -> QMessageBox:
+        box = QMessageBox(QMessageBox.Icon.Information, title, text, QMessageBox.StandardButton.Ok, self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        return box
+
+    def _update_title(self) -> None:
+        path = self._project_path
+        if path is None:
+            self.setWindowTitle("Laudo")
+            self.folder_label.setText("Nenhum laudo aberto")
+            return
+        mark = "*" if self.editor.is_dirty() else ""
+        self.setWindowTitle(f"{path.name}{mark} — Laudo")
+        self.folder_label.setText(str(path))
+
+    def _dialog_dir(self) -> str:
+        return str(self._project_path.parent if self._project_path is not None else Path.cwd())
+
+    def _open_path(self, path: Path | None) -> None:
+        """Open a ``.lau`` file, or the one of a folder (None: the current folder, without insisting
+        when there is none: the program may have been started from the applications menu)."""
+        found: Path | None = None
+        select: str | None = None
+        try:
+            if path is not None:
+                path = path.expanduser().resolve()
+                if path.is_file() and not is_lau(path):
+                    path, select = path.parent, path.name  # e.g. a .md of an older project
+            found = self._find_project(path or Path.cwd(), explicit=path is not None)
+        except (LaudoError, OSError) as e:
+            QMessageBox.critical(self, "Erro ao abrir", str(e))
+        if found is not None:
+            self._load(found, select)
+        elif self._project_path is None:
+            self._close_project()
+
+    def _find_project(self, path: Path, explicit: bool) -> Path | None:
+        if is_lau(path):
+            return path
+        found = find_lau_files(path)
+        if len(found) > 1:
+            name, ok = QInputDialog.getItem(
+                self, "Abrir laudo", f"Laudos em {path}:", [p.name for p in found], 0, False
+            )
+            return path / name if ok else None
+        if found:
+            return found[0]
+        lau = LauFile(path)
+        old = lau.has_old_project()
+        if not old and not explicit:
+            return None
+        if old and not explicit and not (path / "context.txt").is_file() and not (path / ".laudo").is_dir():
+            return None  # some .md or .json in a folder do not make a laudo
+        if old:
+            question = (
+                f"A pasta {path} tem um laudo no formato antigo (arquivos soltos).\n\nReunir tudo no arquivo "
+                f"{lau.path.name}? As fotos continuam em fotos/ e os arquivos soltos "
+                "são apagados depois de copiados para dentro dele."
+            )
+        else:
+            question = f"Não há nenhum arquivo .lau em {path}.\n\nCriar {lau.path.name}?"
+        if QMessageBox.question(self, "Abrir laudo", question) != QMessageBox.StandardButton.Yes:
+            return None
+        if old:
+            lau.pack_loose()
+        else:
+            lau.create()
+        return lau.path
+
+    def _load(self, project: Path, select: str | None = None) -> None:
+        try:
+            self.editor.load(project, select=select)
+        except (LaudoError, OSError) as e:
+            self._close_project()
+            QMessageBox.critical(self, "Erro ao abrir", str(e))
+            return
+        self._project_path = project
+        os.chdir(project.parent)
+        self.editor.setEnabled(True)
+        self.pages.setCurrentIndex(1)
+        self._update_title()
+
+    def _close_project(self) -> None:
+        self._project_path = None
+        self.editor.close_project()
+        self.editor.setEnabled(False)
+        self.pages.setCurrentIndex(0)
+        self.status_label.setText("Use Arquivo → Abrir laudo… ou Novo laudo…")
         self._update_title()
 
     def _maybe_save(self) -> bool:
@@ -555,7 +659,7 @@ class MainWindow(QMainWindow):
             return True
         answer = QMessageBox.question(
             self, "Alterações não salvas",
-            "Salvar as alterações em:\n" + "\n".join(f"  • {name}" for name in modified),
+            "Salvar as alterações em:\n" + "\n".join(f"  • {display_name(name)}" for name in modified),
             QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Save,
         )
@@ -573,24 +677,51 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Erro ao salvar", str(e))
             return False
         if saved:
-            self.status_label.setText("Salvo: " + ", ".join(p.name for p in saved))
+            self.status_label.setText("Salvo: " + ", ".join(map(display_name, saved)))
         return True
 
-    def _folder(self) -> Path | None:
-        folder = self._folder_path
-        if not folder.is_dir():
-            QMessageBox.critical(self, "Erro", f"Pasta não encontrada:\n{folder}")
+    def _project(self) -> Path | None:
+        """The open ``.lau`` file; tells the user when there is none."""
+        try:
+            return self._api_project()
+        except LaudoError as e:
+            QMessageBox.information(self, "Laudo", str(e))
             return None
-        os.chdir(folder)
-        return folder
 
     def _on_new_text(self) -> None:
         self.editor.new_text()
 
-    def _on_open_folder(self) -> None:
+    def _on_open(self) -> None:
         if not self._maybe_save():
             return
-        path = QFileDialog.getExistingDirectory(self, "Abrir pasta", str(self._folder_path))
+        path, _ = QFileDialog.getOpenFileName(self, "Abrir laudo", self._dialog_dir(), f"Laudos (*{LAU_SUFFIX})")
+        if path:
+            self._open_path(Path(path))
+
+    def _on_new_lau(self) -> None:
+        if not self._maybe_save():
+            return
+        # Never overwrites: an existing file is refused below, so the dialog must not offer it.
+        chosen, _ = QFileDialog.getSaveFileName(
+            self, "Novo laudo", str(Path(self._dialog_dir()) / f"laudo{LAU_SUFFIX}"), f"Laudos (*{LAU_SUFFIX})",
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not chosen:
+            return
+        path = Path(chosen)
+        if path.suffix.lower() != LAU_SUFFIX:
+            path = path.with_name(path.name + LAU_SUFFIX)
+        try:
+            LauFile(path).create()
+        except (LaudoError, OSError) as e:
+            QMessageBox.critical(self, "Novo laudo", str(e))
+            return
+        self._load(path)
+
+    def _on_import_folder(self) -> None:
+        if not self._maybe_save():
+            return
+        path = QFileDialog.getExistingDirectory(self, "Converter pasta antiga", self._dialog_dir())
         if path:
             self._open_path(Path(path))
 
@@ -603,7 +734,7 @@ class MainWindow(QMainWindow):
         except LaudoError as e:
             QMessageBox.warning(self, title, str(e))
             return None
-        current = read_template_name(self._folder_path) or ""
+        current = read_template_name(self._project_path) or "" if self._project_path is not None else ""
         if editable and current and current not in templates:
             templates.insert(0, current)
         if not templates:
@@ -616,24 +747,22 @@ class MainWindow(QMainWindow):
 
     def _on_new_from_model(self) -> None:
         title = "Novo a partir de modelo"
-        folder = self._folder()
-        if folder is None or not self._maybe_save():
+        project = self._project()
+        if project is None or not self._maybe_save():
             return
-        name = self._choose_template(title, "Modelo (os arquivos dele, exceto .docx, são copiados para esta pasta):", False)
+        name = self._choose_template(title, "Modelo (os arquivos dele, exceto .docx, são copiados para este laudo):", False)
         if name is None:
             return
         try:
-            files = model_files(name)
-        except LaudoError as e:
+            existing = existing_model_files(name, project)
+        except (LaudoError, OSError) as e:
             QMessageBox.warning(self, title, str(e))
             return
-        dest = context_folder(folder)
-        existing = [f.name for f in files if (dest / f.name).exists()]
         overwrite = True
         if existing:
             answer = QMessageBox.question(
                 self, title,
-                "Estes arquivos já existem na pasta:\n" + "\n".join(f"  • {n}" for n in existing)
+                "Estes arquivos já existem no laudo:\n" + "\n".join(f"  • {display_name(n)}" for n in existing)
                 + "\n\nSubstituir pelos do modelo? (Não = manter os atuais e copiar só os que faltam)",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.No,
@@ -642,21 +771,25 @@ class MainWindow(QMainWindow):
                 return
             overwrite = answer == QMessageBox.StandardButton.Yes
         try:
-            copied = copy_model_to_project(name, folder, overwrite=overwrite)
+            copied = copy_model_to_project(name, project, overwrite=overwrite)
         except (LaudoError, OSError) as e:
             QMessageBox.critical(self, title, str(e))
             return
-        self.editor.load(dest, project=folder)
-        self.status_label.setText(f"Modelo '{name}' selecionado; {len(copied)} arquivo(s) copiado(s).")
+        self._load(project)
+        QMessageBox.information(self, title, f"Modelo '{name}' selecionado; {len(copied)} arquivo(s) copiado(s).")
 
     def _on_save_as_model(self) -> None:
         title = "Salvar como modelo"
-        folder = self._folder()
-        if folder is None or (self.editor.is_dirty() and not self._save()):
+        project = self._project()
+        if project is None or (self.editor.is_dirty() and not self._save()):
             return
-        files = project_model_files(folder)
+        try:
+            files = list(project_model_files(project))
+        except (LaudoError, OSError) as e:
+            QMessageBox.critical(self, title, str(e))
+            return
         if not files:
-            QMessageBox.information(self, title, "Não há arquivos .md nem context.txt para salvar.")
+            QMessageBox.information(self, title, "Não há textos nem variáveis para salvar.")
             return
         name = self._choose_template(
             title, "Modelo (pasta dentro da pasta de modelos; digite um nome novo para criar):", True
@@ -665,21 +798,22 @@ class MainWindow(QMainWindow):
             return
         try:
             target = model_dir(name)
-        except LaudoError as e:
+            replaced = model_text_names(name)
+        except (LaudoError, OSError) as e:
             QMessageBox.warning(self, title, str(e))
             return
-        lines = [f"  • {f.name}" + (" (substitui)" if (target / f.name).exists() else "") for f in files]
+        lines = [f"  • {display_name(f)}" + (" (substitui)" if f in replaced else "") for f in files]
         answer = QMessageBox.question(
             self, title, f"Copiar para {target}:\n" + "\n".join(lines),
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            save_project_as_model(folder, name)
+            save_project_as_model(project, name)
         except (LaudoError, OSError) as e:
             QMessageBox.critical(self, title, str(e))
             return
-        self.status_label.setText(f"Modelo '{name}' atualizado: {len(files)} arquivo(s) em {target}")
+        QMessageBox.information(self, title, f"Modelo '{name}' atualizado: {len(files)} arquivo(s) em {target}")
 
     # ------------------------------------------------------------ tasks
     def _set_busy(self, busy: bool, message: str) -> None:
@@ -697,22 +831,22 @@ class MainWindow(QMainWindow):
             QApplication.restoreOverrideCursor()
 
     def _run_task(
-        self, label: str, fn: Callable[[], str], after: Callable[[], None] | None = None,
+        self, label: str, fn: Callable[[], str], after: Callable[[str], None] | None = None,
         on_finish: Callable[[bool, str], None] | None = None, quiet: bool = False,
     ) -> bool:
-        """Run ``fn`` in the pool; ``after`` runs on the GUI thread once it succeeds.
+        """Run ``fn`` in the pool; ``after(result)`` runs on the GUI thread once it succeeds.
 
-        ``on_finish(ok, result_or_error)`` runs in both cases; ``quiet`` shows errors only in the
-        output panel (no dialog). Returns False when another task is running."""
+        ``on_finish(ok, result_or_error)`` runs in both cases; ``quiet`` (the caller gets the
+        error) does not show it in a dialog. Returns False when another task is running."""
         if self._busy:
             return False
         self._set_busy(True, f"{label}…")
         worker = _Worker(fn)
         worker.setAutoDelete(False)
         self._workers.add(worker)
-        worker.signals.finished.connect(lambda result: self._on_done(label, result))
+        worker.signals.finished.connect(lambda _r: self._set_busy(False, f"{label}: concluído."))
         if after is not None:
-            worker.signals.finished.connect(lambda _r: after())
+            worker.signals.finished.connect(after)
         worker.signals.failed.connect(lambda msg, tb: self._on_error(label, msg, tb, dialog=not quiet))
         if on_finish is not None:
             worker.signals.finished.connect(lambda result: on_finish(True, result))
@@ -722,13 +856,8 @@ class MainWindow(QMainWindow):
         self._pool.start(worker)
         return True
 
-    def _on_done(self, label: str, result: str) -> None:
-        self._set_busy(False, f"{label}: concluído.")
-        self.output.setPlainText(result)
-
     def _on_error(self, label: str, message: str, tb: str, dialog: bool = True) -> None:
         self._set_busy(False, f"{label}: erro.")
-        self.output.setPlainText(tb)
         if not dialog:
             return
         box = QMessageBox(self)
@@ -739,24 +868,35 @@ class MainWindow(QMainWindow):
         box.setDetailedText(tb)
         box.exec()
 
-    def _open_generated(self, generated: list[Path]) -> None:
-        """Open the generated file with the OS default app when enabled in the settings."""
+    def _show_generated(self, title: str, message: str, path: Path, quiet: bool) -> None:
+        """Open the generated file, when enabled in the settings; otherwise tell where it is."""
+        def open_url(target: Path) -> None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+
         try:
             enabled = load_config().open_after_gen
         except LaudoError:
-            return
-        if enabled and generated and generated[0].is_file():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(generated[0])))
+            enabled = False
+        if enabled:
+            open_url(path)
+        elif not quiet:
+            box = self._message_box(title, message)
+            open_btn = box.addButton("Abrir", QMessageBox.ButtonRole.ActionRole)
+            open_btn.clicked.connect(lambda: open_url(path))
+            folder_btn = box.addButton("Abrir pasta", QMessageBox.ButtonRole.ActionRole)
+            folder_btn.clicked.connect(lambda: open_url(path.parent))
+            box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            box.open()
 
     # ------------------------------------------------------------ actions
     def _on_gen(self) -> None:
-        folder = self._folder()
-        if folder is None or (self.editor.is_dirty() and not self._save()):
+        project = self._project()
+        if project is None or (self.editor.is_dirty() and not self._save()):
             return
-        self._gen(folder, self.pdf_check.isChecked(), self.pos_edit_check.isChecked())
+        self._gen(project, self.pdf_check.isChecked(), self.pos_edit_check.isChecked())
 
     def _gen(
-        self, folder: Path, pdf: bool, pos_edit: bool,
+        self, project: Path, pdf: bool, pos_edit: bool,
         on_finish: Callable[[bool, str], None] | None = None, quiet: bool = False,
     ) -> bool:
         generated: list[Path] = []
@@ -765,28 +905,28 @@ class MainWindow(QMainWindow):
             from ..core import gen_laudo
             from ..config import default_output
 
-            output = default_output(folder, pdf)
-            result = gen_laudo(folder, output, pos_edit=pos_edit)
+            output = default_output(project, pdf)
+            result = gen_laudo(project, output, pos_edit=pos_edit)
             generated.append(result)
             if pos_edit:
-                return f"Gerado (pós-edição, referências não numeradas): {result}"
-            return f"Gerado: {result}"
+                return f"Laudo gerado para pós-edição (referências não numeradas):\n{result}"
+            return f"Laudo gerado:\n{result}"
 
-        return self._run_task("Gerar laudo", task, after=lambda: self._open_generated(generated),
+        return self._run_task("Gerar laudo", task, after=lambda text: self._show_generated("Gerar laudo", text, generated[0], quiet),
                               on_finish=on_finish, quiet=quiet)
 
     def _on_compile(self) -> None:
-        folder = self._folder()
-        if folder is None:
+        project = self._project()
+        if project is None:
             return
         try:
-            source, output = default_compile_paths(folder, self.pdf_check.isChecked())
+            source, output = default_compile_paths(project, self.pdf_check.isChecked())
         except LaudoError as e:
             self._on_error("Substituir referências", str(e), traceback.format_exc())
             return
         if not source.is_file():
             path, _ = QFileDialog.getOpenFileName(
-                self, "Selecionar laudo gerado com pós-edição", str(folder), "Documentos (*.docx)"
+                self, "Selecionar laudo gerado com pós-edição", str(project.parent), "Documentos (*.docx)"
             )
             if not path:
                 return
@@ -804,10 +944,13 @@ class MainWindow(QMainWindow):
 
             result = compile_laudo(source, output)
             generated.append(result)
-            return f"Referências substituídas: {source} → {result}"
+            return f"Referências numeradas em:\n{result}"
 
-        return self._run_task("Substituir referências", task, after=lambda: self._open_generated(generated),
-                              on_finish=on_finish, quiet=quiet)
+        return self._run_task(
+            "Substituir referências", task,
+            after=lambda text: self._show_generated("Substituir referências", text, generated[0], quiet),
+            on_finish=on_finish, quiet=quiet,
+        )
 
     def _apply_editor_font(self, config: Config | None = None) -> None:
         if config is None:
@@ -824,8 +967,7 @@ class MainWindow(QMainWindow):
             # A broken file must not lock the user out of fixing it here.
             QMessageBox.warning(self, "Configurações", f"{e}\n\nOs valores padrão serão usados.")
             config = Config()
-        folder = self._folder_path
-        dlg = SettingsDialog(config, folder if folder.is_dir() else None, self)
+        dlg = SettingsDialog(config, self._project_path, self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._apply_editor_font(dlg.config)
             self.status_label.setText(f"Configurações salvas em {config_path()}")
@@ -833,54 +975,73 @@ class MainWindow(QMainWindow):
                 self.ai_panel.reload_tools()
 
     def _on_captions(self) -> None:
-        folder = self._folder()
-        if folder is None:
+        project = self._project()
+        if project is None:
             return
         try:
-            from .caption_editor import CaptionEditor
+            from .image_editor import ImageEditor
 
-            if self._caption_editor is not None:
-                self._caption_editor.close()
-            self._caption_editor = CaptionEditor(folder)
-            self._caption_editor.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            self._caption_editor.destroyed.connect(self._clear_caption_editor)
-            self._caption_editor.show()
+            if self._image_editor is not None:
+                self._image_editor.close()
+            self._image_editor = ImageEditor(project, before_change=self._before_image_change)
+            self._image_editor.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self._image_editor.destroyed.connect(self._clear_image_editor)
+            self._image_editor.show()
         except Exception as e:  # noqa: BLE001
-            self._on_error("Legendas", str(e) or type(e).__name__, traceback.format_exc())
+            self._on_error("Imagens", str(e) or type(e).__name__, traceback.format_exc())
 
-    def _clear_caption_editor(self) -> None:
-        self._caption_editor = None
+    def _before_image_change(self) -> bool:
+        """Renaming photos also changes the texts: they must be saved, and nothing may be reading them."""
+        title = "Editor de imagens"
+        if self._busy:
+            QMessageBox.information(self._image_editor or self, title, "Aguarde a tarefa em andamento terminar.")
+            return False
+        if not self.editor.is_dirty():
+            return True
+        answer = QMessageBox.question(
+            self._image_editor or self, title,
+            "Há textos ou variáveis não salvos, e as citações das fotos nos textos podem mudar.\n\n"
+            "Salvar e continuar?",
+        )
+        return answer == QMessageBox.StandardButton.Yes and self._save()
+
+    def _clear_image_editor(self) -> None:
+        self._image_editor = None
 
     def _on_context(self) -> None:
-        folder = self._folder()
-        if folder is None or (self.editor.is_dirty() and not self._save()):
+        project = self._project()
+        if project is None or (self.editor.is_dirty() and not self._save()):
             return
 
         def task() -> str:
             from ..core import _build_context, context_to_json
 
-            return context_to_json(_build_context(folder).ctx)
+            return context_to_json(_build_context(project).ctx)
 
-        self._run_task("Contexto", task)
+        self._run_task("Contexto", task, after=lambda text: TextDialog("Contexto", text, self).show())
 
     def _on_edit_template(self) -> None:
-        folder = self._folder()
-        if folder is None:
+        project = self._project()
+        if project is None:
             return
         from ..template import get_template
 
         try:
-            path = get_template("template", folder)
-        except LaudoError as e:
+            LauFile(project).editable_document(TEMPLATE_DOCX)  # packs a loose one
+            path = get_template("template", project)
+        except (LaudoError, OSError) as e:
             QMessageBox.warning(
                 self, "Editar template",
-                f"{e}\n\nCrie um template.docx na pasta do laudo ou selecione um modelo compartilhado.",
+                f"{e}\n\nColoque um template.docx na pasta do laudo ou selecione um modelo compartilhado.",
             )
             return
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             QMessageBox.critical(self, "Editar template", f"Não foi possível abrir:\n{path}")
             return
-        if path.parent == folder:
+        self.editor.reload_from_disk()  # start watching the copy open in Word
+        if path.parent == LauFile(project).documents_dir:
+            self.status_label.setText(f"Template aberto. Ao salvá-lo, as alterações vão para o {project.name}.")
+        elif path.parent == project.parent:
             self.status_label.setText(f"Template aberto: {path}")
         else:
             self.status_label.setText(
@@ -889,39 +1050,47 @@ class MainWindow(QMainWindow):
 
     def _on_edit_tables(self) -> None:
         title = "Editar tabelas"
-        folder = self._folder()
-        if folder is None:
+        project = self._project()
+        if project is None:
             return
-        path = find_tables_file(folder)
+        try:
+            path = LauFile(project).editable_document(TABLES_FILENAME)
+        except (LaudoError, OSError) as e:
+            QMessageBox.critical(self, title, str(e))
+            return
         if path is None:
-            path = self._create_tables_file(folder)
+            path = self._create_tables_file(project)
             if path is None:
                 return
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             QMessageBox.critical(self, title, f"Não foi possível abrir:\n{path}")
             return
-        self.status_label.setText(f"Tabelas abertas: {path}")
+        self.editor.reload_from_disk()  # start watching the copy open in Word
+        self.status_label.setText(f"Tabelas abertas. Ao salvá-las, as alterações vão para o {project.name}.")
 
-    def _create_tables_file(self, folder: Path) -> Path | None:
+    def _create_tables_file(self, project: Path) -> Path | None:
         """Ask, then create tabelas.docx with the styles of the laudo's template."""
         from ..template import get_template
 
         title = "Editar tabelas"
-        dest = context_folder(folder) / TABLES_FILENAME
         template: Path | None
         try:
-            template = get_template("template", folder)
-            source = f"com os estilos do template:\n{template}"
+            template = get_template("template", project)
+            source = "com os estilos do template"
         except LaudoError:
             template = None
             source = "em branco (nenhum template.docx encontrado para copiar os estilos)"
         answer = QMessageBox.question(
-            self, title, f"Não existe {TABLES_FILENAME} neste laudo.\n\nCriar {dest}\n{source}?"
+            self, title, f"Não existe {TABLES_FILENAME} neste laudo.\n\nCriar {source}?"
         )
         if answer != QMessageBox.StandardButton.Yes:
             return None
         try:
-            return create_tables_file(dest, template)
+            with tempfile.TemporaryDirectory(prefix="laudo_") as tmp:
+                created = create_tables_file(Path(tmp) / TABLES_FILENAME, template)
+                store = LauFile(project)
+                store.update({TABLES_FILENAME: created.read_bytes()})
+            return store.editable_document(TABLES_FILENAME)
         except Exception as e:  # noqa: BLE001 - a broken template must not crash the window
             self._on_error(title, str(e) or type(e).__name__, traceback.format_exc())
             return None
@@ -940,40 +1109,49 @@ class MainWindow(QMainWindow):
             self._start_ai()
 
     def _start_ai(self) -> None:
-        folder = self._folder()
-        if folder is None or (self.editor.is_dirty() and not self._save()):
+        project = self._project()
+        if project is None or (self.editor.is_dirty() and not self._save()):
             return
         try:
-            self.ai_panel.start(folder, api_url=self.agent_api.base_url)
+            self.ai_panel.start(project, api_url=self.agent_api.base_url)
         except LaudoError as e:
             QMessageBox.warning(self, "Agente de IA", str(e))
             return
         except Exception as e:  # noqa: BLE001 - pywinpty/ptyprocess raise plain exceptions
             QMessageBox.critical(self, "Agente de IA", f"Não foi possível iniciar o agente: {e}")
             return
+        self.editor.reload_from_disk()  # start watching the agent's working copy
         self.status_label.setText("Agente de IA iniciado. Os textos são recarregados conforme ele os altera.")
 
-    def _on_ai_finished(self, folder: Path) -> None:
+    def _end_ai_session(self, project: Path) -> None:
+        from ..ai import end_session
+
+        try:
+            end_session(project)
+        except (LaudoError, OSError) as e:
+            QMessageBox.warning(self, "Agente de IA", str(e))
+
+    def _on_ai_finished(self, project: Path) -> None:
         self.status_label.setText("Sessão do agente de IA encerrada.")
-        self._show_ai_check(folder, quiet_if_unchanged=True)
+        self._end_ai_session(project)
+        self._show_ai_check(project, quiet_if_unchanged=True)
 
     def _on_ai_check(self) -> None:
-        folder = self._folder()
-        if folder is not None:
-            self._show_ai_check(folder, quiet_if_unchanged=False)
+        project = self._project()
+        if project is not None:
+            self._show_ai_check(project, quiet_if_unchanged=False)
 
-    def _show_ai_check(self, folder: Path, quiet_if_unchanged: bool) -> None:
+    def _show_ai_check(self, project: Path, quiet_if_unchanged: bool) -> None:
         from ..ai import check_session
 
         title = "Edição com IA"
-        self.editor.reload_from_disk()
         try:
-            result: SessionCheck = check_session(folder)
+            result: SessionCheck = check_session(project)
+            self.editor.reload_from_disk()
         except (LaudoError, OSError) as e:
             if not quiet_if_unchanged:
                 QMessageBox.information(self, title, str(e))
             return
-        self.output.setPlainText(result.summary())
         if result.problems:
             answer = QMessageBox.warning(
                 self, title,
@@ -983,52 +1161,49 @@ class MainWindow(QMainWindow):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
             )
             if answer == QMessageBox.StandardButton.Yes:
-                self._undo_ai(folder)
+                self._undo_ai(project)
         elif result.changed or result.changed_captions:
-            parts = [p.name for p in result.changed]
-            if result.changed_captions:
-                parts.append(f"{len(result.changed_captions)} legenda(s)")
-            self.status_label.setText("Sessão de IA: " + ", ".join(parts) + " alterado(s), marcações intactas.")
+            self._notify(title, result.summary())
         elif not quiet_if_unchanged:
             QMessageBox.information(self, title, result.summary())
 
     def _on_ai_undo(self) -> None:
-        folder = self._folder()
-        if folder is None:
+        project = self._project()
+        if project is None:
             return
         from ..ai import has_backup
 
-        if not has_backup(folder):
+        if not has_backup(project):
             QMessageBox.information(self, "Desfazer edição da IA", "Não há edição da IA para desfazer.")
             return
-        modified = self.editor.modified_files()
-        if self._caption_editor is not None:
-            modified += [f"legenda: {n}" for n in self._caption_editor.modified_names()]
+        modified = [display_name(n) for n in self.editor.modified_files()]
+        if self._image_editor is not None:
+            modified += [f"legenda: {n}" for n in self._image_editor.modified_names()]
         text = "Voltar os textos e as legendas ao que eram no início da última sessão de IA?"
         if modified:
             text += "\n\nAs alterações não salvas serão perdidas:\n" + "\n".join(f"  • {n}" for n in modified)
         if QMessageBox.question(self, "Desfazer edição da IA", text) == QMessageBox.StandardButton.Yes:
-            self._undo_ai(folder)
+            self._undo_ai(project)
 
-    def _undo_ai(self, folder: Path) -> None:
+    def _undo_ai(self, project: Path) -> None:
         from ..ai import restore_backup
 
         try:
-            restored = restore_backup(folder)
+            restored = restore_backup(project)
         except (LaudoError, OSError) as e:
             QMessageBox.critical(self, "Desfazer edição da IA", str(e))
             return
         self.editor.reload_from_disk(discard=True)
-        if self._caption_editor is not None:
-            self._caption_editor.reload_from_db(discard=True)
-        self.status_label.setText("Edição da IA desfeita: " + (", ".join(p.name for p in restored) or "nada mudou"))
+        if self._image_editor is not None:
+            self._image_editor.reload_from_db(discard=True)
+        self.status_label.setText("Edição da IA desfeita: " + (", ".join(map(display_name, restored)) or "nada mudou"))
 
     def _on_desktop(self, remove: bool) -> None:
         from ..desktop import MENU_LABEL, install_desktop
 
         title = "Integração com o sistema"
         what = (
-            f"• \"{MENU_LABEL}\" no menu de contexto das pastas"
+            f"• Arquivos .lau abertos com dois cliques\n• \"{MENU_LABEL}\" no menu de contexto dos arquivos .lau"
             + (" (Dolphin, Nemo e Nautilus)" if sys.platform.startswith("linux") else "")
             + "\n• \"Laudo\" no menu de aplicativos" + (" / Menu Iniciar" if sys.platform == "win32" else "")
         )
@@ -1053,23 +1228,23 @@ class MainWindow(QMainWindow):
         self.status_label.setText("Integração removida." if remove else "Integração com o sistema instalada.")
 
     def _on_reduce(self) -> None:
-        folder = self._folder()
-        if folder is None:
+        project = self._project()
+        if project is None:
             return
-        dlg = ReduceImagesDialog(folder, self)
+        dlg = ReduceImagesDialog(project.parent, self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        source = dlg.source if dlg.source.is_absolute() else folder / dlg.source
-        dest = dlg.dest if dlg.dest.is_absolute() else folder / dlg.dest
+        source = dlg.source if dlg.source.is_absolute() else project.parent / dlg.source
+        dest = dlg.dest if dlg.dest.is_absolute() else project.parent / dlg.dest
         max_resolution = dlg.max_resolution
 
         def task() -> str:
             from ..reduce import reduce_images
 
             reduce_images(source, dest, max_resolution=max_resolution)
-            return f"Imagens reduzidas ({max_resolution}px) salvas em {dest}"
+            return f"Imagens reduzidas ({max_resolution}px) salvas em:\n{dest}"
 
-        self._run_task("Reduzir imagens", task)
+        self._run_task("Reduzir imagens", task, after=lambda text: self._notify("Reduzir imagens", text))
 
     # ------------------------------------------------------------ agent API
     def _setup_agent_api(self) -> None:
@@ -1087,20 +1262,24 @@ class MainWindow(QMainWindow):
         api.add("context", "GET", self._api_context)
         api.add("check", "GET", self._api_check)
 
-    def _api_folder(self) -> Path:
-        if not self._folder_path.is_dir():
-            raise LaudoError(f"Pasta não encontrada: {self._folder_path}")
-        os.chdir(self._folder_path)
-        return self._folder_path
+    def _api_project(self) -> Path:
+        project = self._project_path
+        if project is None:
+            raise LaudoError("Nenhum laudo aberto. Use Arquivo → Abrir laudo… ou Novo laudo….")
+        if not project.is_file():
+            raise LaudoError(f"Arquivo não encontrado: {project}")
+        os.chdir(project.parent)
+        return project
 
     def _api_status(self, _params: dict[str, str], reply: Reply) -> None:
-        current = self.editor.current_path()
-        modified_captions = self._caption_editor.modified_names() if self._caption_editor is not None else []
+        current = self.editor.current_text()
+        modified_captions = self._image_editor.modified_names() if self._image_editor is not None else []
         reply({
             "ok": True,
-            "folder": str(self._folder_path),
-            "texts": [p.name for p in self.editor.text_paths()],
-            "current": current.name if current is not None else None,
+            "folder": str(self._project_path.parent) if self._project_path is not None else None,
+            "laudo": self._project_path.name if self._project_path is not None else None,
+            "texts": self.editor.text_names(),
+            "current": current,
             "modified": self.editor.modified_files(),
             "modified_captions": modified_captions,
             "busy": self._busy,
@@ -1109,7 +1288,7 @@ class MainWindow(QMainWindow):
     def _api_open(self, params: dict[str, str], reply: Reply) -> None:
         if flag(params, "captions"):
             self._on_captions()
-            self.status_label.setText("Agente de IA: editor de legendas aberto.")
+            self.status_label.setText("Agente de IA: editor de imagens aberto.")
             reply({"ok": True, "opened": "captions"})
             return
         name = params.get("file", "").strip()
@@ -1120,42 +1299,41 @@ class MainWindow(QMainWindow):
             line = int(line_text) if line_text else None
         except ValueError as e:
             raise LaudoError(f"line inválido: {line_text}") from e
-        path = self.editor.open_text(name, line, params.get("find", ""))
+        opened = self.editor.open_text(name, line, params.get("find", ""))
         self.activateWindow()
-        self.status_label.setText(f"Agente de IA: {path.name}" + (f", linha {line}" if line else ""))
-        reply({"ok": True, "file": path.name})
+        self.status_label.setText(f"Agente de IA: {opened}" + (f", linha {line}" if line else ""))
+        reply({"ok": True, "file": opened})
 
     def _api_captions(self, params: dict[str, str], reply: Reply) -> None:
         from .. import captions
 
-        folder = self._api_folder()
+        project = self._api_project()
         items: list[JsonDict] = [
             {
                 "name": p.name,
                 "group": p.group,
                 "label": p.label,
                 "caption": p.caption,
-                "file": p.path.relative_to(folder).as_posix(),
+                # photos inside the .lau file are in a temporary folder
+                "file": (p.path.relative_to(project.parent) if p.path.is_relative_to(project.parent) else p.path).as_posix(),
             }
-            for p in captions.list_photos(folder, params.get("group"))
+            for p in captions.list_photos(project, params.get("group"))
         ]
-        modified_captions = self._caption_editor.modified_names() if self._caption_editor is not None else []
+        modified_captions = self._image_editor.modified_names() if self._image_editor is not None else []
         reply({"ok": True, "captions": items, "modified_captions": modified_captions})
 
     def _api_caption(self, params: dict[str, str], reply: Reply) -> None:
         from .. import captions
 
-        folder = self._api_folder()
+        project = self._api_project()
         items = _parse_caption_params(params)
         updated = captions.set_captions(
-            folder, [(name, captions.CaptionUpdate(cap, lbl)) for name, cap, lbl in items]
+            project, [(name, captions.CaptionUpdate(cap, lbl)) for name, cap, lbl in items]
         )
         ordered_names = [p.name for p in updated]
-        if self._caption_editor is not None:
-            self._caption_editor.reload_from_db(names=set(ordered_names))
+        if self._image_editor is not None:
+            self._image_editor.reload_from_db(names=set(ordered_names))
 
-        summary_lines = [f"  • {p.name} ({p.label}): {p.caption or '(vazia)'}" for p in updated]
-        self.output.appendPlainText("[Agente de IA] Legendas atualizadas:\n" + "\n".join(summary_lines))
         self.status_label.setText("Legendas alteradas pelo agente de IA: " + ", ".join(ordered_names))
         reply({
             "ok": True,
@@ -1166,17 +1344,16 @@ class MainWindow(QMainWindow):
         text = params.get("text", "").strip()
         if not text:
             raise LaudoError("Informe text.")
-        self.output.appendPlainText(f"[Agente de IA] {text}")
-        self.status_label.setText(f"Agente de IA: {text.splitlines()[0]}")
+        self._notify("Agente de IA", text)
         reply({"ok": True})
 
     def _api_save(self, _params: dict[str, str], reply: Reply) -> None:
         saved = self.editor.save_all()
-        saved_captions = self._caption_editor.save_changes() if self._caption_editor is not None else []
-        parts = [p.name for p in saved] + ([f"{len(saved_captions)} legenda(s)"] if saved_captions else [])
+        saved_captions = self._image_editor.save_changes() if self._image_editor is not None else []
+        parts = [display_name(n) for n in saved] + ([f"{len(saved_captions)} legenda(s)"] if saved_captions else [])
         if parts:
             self.status_label.setText("Salvo pelo agente de IA: " + ", ".join(parts))
-        reply({"ok": True, "saved": [p.name for p in saved], "saved_captions": saved_captions})
+        reply({"ok": True, "saved": saved, "saved_captions": saved_captions})
 
     def _api_task_reply(self, reply: Reply) -> Callable[[bool, str], None]:
         def finish(ok: bool, text: str) -> None:
@@ -1187,28 +1364,28 @@ class MainWindow(QMainWindow):
         reply({"ok": False, "error": "o editor está executando outra tarefa; tente de novo em instantes"})
 
     def _api_gen(self, params: dict[str, str], reply: Reply) -> None:
-        folder = self._api_folder()
+        project = self._api_project()
         self.editor.save_all()
-        if not self._gen(folder, flag(params, "pdf"), flag(params, "pos_edit"),
+        if not self._gen(project, flag(params, "pdf"), flag(params, "pos_edit"),
                          on_finish=self._api_task_reply(reply), quiet=True):
             self._api_busy(reply)
 
     def _api_compile(self, params: dict[str, str], reply: Reply) -> None:
-        folder = self._api_folder()
-        source, output = default_compile_paths(folder, flag(params, "pdf"))
+        project = self._api_project()
+        source, output = default_compile_paths(project, flag(params, "pdf"))
         if not source.is_file():
             raise LaudoError(f"{source.name} não existe: gere antes com gen e pos_edit=1.")
         if not self._compile(source, output, on_finish=self._api_task_reply(reply), quiet=True):
             self._api_busy(reply)
 
     def _api_context(self, _params: dict[str, str], reply: Reply) -> None:
-        folder = self._api_folder()
+        project = self._api_project()
         self.editor.save_all()
 
         def task() -> str:
             from ..core import _build_context, context_to_json
 
-            return context_to_json(_build_context(folder).ctx)
+            return context_to_json(_build_context(project).ctx)
 
         def finish(ok: bool, text: str) -> None:
             if not ok:
@@ -1225,10 +1402,10 @@ class MainWindow(QMainWindow):
     def _api_check(self, _params: dict[str, str], reply: Reply) -> None:
         from ..ai import check_session
 
-        result = check_session(self._api_folder())
+        result = check_session(self._api_project())
         reply({
             "ok": True,
-            "changed": [p.name for p in result.changed],
+            "changed": result.changed,
             "changed_captions": result.changed_captions,
             "problems": result.problems,
             "summary": result.summary(),
@@ -1244,21 +1421,24 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self.ai_panel.terminal.stop()
-        if self._caption_editor is not None:
-            self._caption_editor.close()
+            if self.ai_panel.project is not None:
+                self._end_ai_session(self.ai_panel.project)
+        if self._image_editor is not None:
+            self._image_editor.close()
         self.agent_api.stop()
+        self.editor.close_project()
         super().closeEvent(event)
 
 
 def run_main(path: Path | None = None) -> None:
-    """Open the main window on a project folder, or a file in it (default: current folder)."""
-    existing = QApplication.instance()
-    app = existing if isinstance(existing, QApplication) else QApplication(sys.argv)
+    """Open the main window on a ``.lau`` file, or the one of a folder (default: current folder)."""
+    app = theme.create_app()
     set_app_icon(app)
+    theme.apply_theme(app)
     install_qt_translations(app)
     from ..desktop import APP_ID
 
     app.setDesktopFileName(APP_ID)  # match the installed laudo.desktop (taskbar icon on Linux)
     window = MainWindow(path)
-    window.show()
+    window.showMaximized()
     sys.exit(app.exec())

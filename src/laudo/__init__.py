@@ -4,7 +4,7 @@ Library entry points (see ``docs/library.md``):
 
 - ``convert(folder, output)`` / ``compile_document(source, output)``: generate and number ``.docx`` documents
   (no PDF: the library leaves conversion to the caller; PDF export belongs to the CLI/GUI);
-- ``Project(folder)``: object facade over a project folder (texts, variables, photos, generation);
+- ``Project(folder)``: object facade over a ``.lau`` file (texts, variables, photos, generation);
 - ``laudo.captions``: functions to list photos and read/edit their captions and labels.
 
 Importing ``laudo`` does not import the GUI (PySide6).
@@ -61,7 +61,8 @@ def convert(
     pos_edit: bool = False,
     config: Config | None = None,
 ) -> Path:
-    """Generate the ``.docx`` ``output`` from the project in ``folder``.
+    """Generate the ``.docx`` ``output`` from the project ``folder``: its ``.lau`` file, or the
+    folder that has it (when there is only one).
 
     ``config`` replaces the user config file (``~/.config/laudo/config.json``);
     pass ``Config(templates_folder=...)`` on servers.

@@ -86,9 +86,12 @@ class GlobalFunctions:
         aux = f" - {caption}" if caption else ""
         return "${" + f"{label}|{ref}" + "}" + aux
     
-    def str_list(self, *args: str, separator=", "):
+    def str_list(self, *args: str | list[str], separator=", "):
         ret = []
         for value in args:
+            if isinstance(value, list):
+                ret.extend(value)
+                continue
             value = str(value).strip()
             if value:
                 ret.extend(value.split(separator))

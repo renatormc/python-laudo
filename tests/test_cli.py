@@ -64,10 +64,13 @@ def test_cli_install():
 def test_cli_pos_edit_then_compile(sample_project: Path):
     from docx import Document
 
+    from laudo import Project
+
     template = Document()
     template.add_paragraph("${Foto|sala} Sala")
     template.add_paragraph("Ver foto ${sala}.")
-    template.save(str(sample_project / "template.docx"))
+    template.save(str(sample_project / "novo.docx"))
+    Project(sample_project).set_template(sample_project / "novo.docx")
 
     gen = subprocess.run(
         [sys.executable, "-m", "laudo", "gen", "--pos-edit"],
@@ -104,6 +107,9 @@ def test_cli_install_desktop_linux(isolated_home: Path, monkeypatch):
         return
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.delenv("KDE_SESSION_VERSION", raising=False)
+    old_nemo = isolated_home / ".local" / "share" / "nemo" / "actions" / "laudo-here.nemo_action"
+    old_nemo.parent.mkdir(parents=True)
+    old_nemo.write_text("folder menu of an older version", encoding="utf-8")
     result = subprocess.run(
         [sys.executable, "-m", "laudo", "install-desktop"],
         capture_output=True, text=True,
@@ -111,17 +117,21 @@ def test_cli_install_desktop_linux(isolated_home: Path, monkeypatch):
     assert result.returncode == 0, result.stderr
     menu = isolated_home / ".local" / "share" / "kio" / "servicemenus" / "laudo.desktop"
     content = menu.read_text(encoding="utf-8")
-    assert "MimeType=inode/directory;" in content
-    assert "-m laudo gui --dir %f" in content
+    assert "MimeType=application/x-laudo;" in content
+    assert "-m laudo gui %f" in content
     assert menu.stat().st_mode & 0o100
     share = isolated_home / ".local" / "share"
     app = share / "applications" / "laudo.desktop"
     app_entry = app.read_text(encoding="utf-8")
-    assert "-m laudo gui\n" in app_entry
+    assert "-m laudo gui %f\n" in app_entry and "MimeType=application/x-laudo;" in app_entry
+    mime = share / "mime" / "packages" / "laudo.xml"
+    assert 'glob pattern="*.lau"' in mime.read_text(encoding="utf-8")
     assert "Categories=Office;" in app_entry  # shows in the application menu
     nemo = share / "nemo" / "actions"
-    assert "Selection=s" in (nemo / "laudo.nemo_action").read_text(encoding="utf-8")
-    assert "%P" in (nemo / "laudo-here.nemo_action").read_text(encoding="utf-8")
+    assert "Extensions=lau;" in (nemo / "laudo.nemo_action").read_text(encoding="utf-8")
+    assert not old_nemo.exists()
+    icon = share / "icons" / "hicolor" / "256x256" / "mimetypes" / "application-x-laudo.png"
+    assert icon.is_file()
     from laudo.desktop import nautilus_python_available
 
     if nautilus_python_available():
@@ -137,7 +147,7 @@ def test_cli_install_desktop_linux(isolated_home: Path, monkeypatch):
     )
     assert result.returncode == 0, result.stderr
     assert not menu.exists()
-    assert not app.exists()
+    assert not app.exists() and not mime.exists() and not icon.exists()
     assert not (nemo / "laudo.nemo_action").exists()
     assert not nautilus.exists()
 
@@ -199,13 +209,23 @@ def test_nautilus_extension_both_apis(monkeypatch, tmp_path: Path):
         provider = namespace["LaudoMenuProvider"]()
         window = () if api == "4.0" else (object(),)
 
-        (item,) = provider.get_file_items(*window, [FileInfo("/casos/a b")])
+        (item,) = provider.get_file_items(*window, [FileInfo("/casos/a b.lau", is_dir=False)])
         item.activate()
         assert provider.get_file_items(*window, [FileInfo("/x.md", is_dir=False)]) == []
-        assert provider.get_file_items(*window, [FileInfo("/a"), FileInfo("/b")]) == []
-        (bg,) = provider.get_background_items(*window, FileInfo("/casos"))
-        bg.activate()
-        assert launched == [
-            ["/py", "-m", "laudo", "gui", "--dir", "/casos/a b"],
-            ["/py", "-m", "laudo", "gui", "--dir", "/casos"],
-        ]
+        assert provider.get_file_items(*window, [FileInfo("/a.lau", False), FileInfo("/b.lau", False)]) == []
+        assert provider.get_file_items(*window, [FileInfo("/casos")]) == []
+        assert provider.get_background_items(*window, FileInfo("/casos")) == []
+        assert launched == [["/py", "-m", "laudo", "gui", "/casos/a b.lau"]]
+
+
+def test_nautilus_script_only_opens_lau_files():
+    if not sys.platform.startswith("linux"):
+        return
+    from laudo.desktop import nautilus_script
+
+    def run(selected: str) -> str:
+        env = {"PATH": "/usr/bin:/bin", "NAUTILUS_SCRIPT_SELECTED_FILE_PATHS": selected + "\n"}
+        return subprocess.run(["sh", "-c", nautilus_script("echo")], env=env, capture_output=True, text=True).stdout
+
+    assert run("/casos/a b.lau") == "-m laudo gui /casos/a b.lau\n"
+    assert run("/casos") == run("/casos/x.docx") == run("") == ""

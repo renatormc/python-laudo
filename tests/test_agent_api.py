@@ -11,7 +11,8 @@ from PIL import Image
 import pytest
 
 from laudo import db
-from laudo.ai import INSTRUCTIONS_FILE, build_instructions, prepare_session, restore_backup
+from laudo.lau_file import LauFile
+from laudo.ai import instructions_file, build_instructions, prepare_session, restore_backup
 
 
 @pytest.fixture
@@ -26,9 +27,9 @@ def app(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
 def project(tmp_path: Path) -> Path:
     folder = tmp_path / "caso"
     folder.mkdir()
-    (folder / "intro.md").write_text("[[a]]\nlinha dois\nlinha três com trecho\n", encoding="utf-8")
-    (folder / "fim.md").write_text("Fim.\n", encoding="utf-8")
-    (folder / "context.txt").write_text("perito = Fulano\n", encoding="utf-8")
+    LauFile(folder).update({"intro.md": "[[a]]\nlinha dois\nlinha três com trecho\n"})
+    LauFile(folder).update({"fim.md": "Fim.\n"})
+    LauFile(folder).update({"context.txt": "perito = Fulano\n"})
     return folder
 
 
@@ -62,13 +63,13 @@ def _call(app, url: str, data: dict[str, str] | None = None, json_body: dict[str
 
 
 def test_instructions_describe_the_api(project: Path) -> None:
-    text = build_instructions(project, [project / "intro.md"], api_url="http://127.0.0.1:1/tok")
+    text = build_instructions(project, ["intro.md"], api_url="http://127.0.0.1:1/tok")
     assert "## Ações no editor" in text
     assert "curl -s http://127.0.0.1:1/tok/status" in text
     assert "curl -s http://127.0.0.1:1/tok/captions" in text
     assert "curl -s http://127.0.0.1:1/tok/caption" in text
     assert "{url}" not in text
-    assert "## Ações no editor" not in build_instructions(project, [project / "intro.md"])
+    assert "## Ações no editor" not in build_instructions(project, ["intro.md"])
 
 
 def test_claude_may_call_the_api_without_asking(project: Path, tmp_path: Path) -> None:
@@ -81,7 +82,7 @@ def test_claude_may_call_the_api_without_asking(project: Path, tmp_path: Path) -
     fake.chmod(0o755)
     command = prepare_session(project, config=Config(ai_command=f'"{fake}" {{prompt}}'), api_url="http://h/t")
     assert command[1:3] == ["--allowedTools", "Bash(curl -s http://h/t/*)"]
-    assert "http://h/t/open" in (project / INSTRUCTIONS_FILE).read_text(encoding="utf-8")
+    assert "http://h/t/open" in (instructions_file(project)).read_text(encoding="utf-8")
 
 
 def test_endpoints(app, project: Path) -> None:  # type: ignore[no-untyped-def]
@@ -100,19 +101,22 @@ def test_endpoints(app, project: Path) -> None:  # type: ignore[no-untyped-def]
         editor = window.editor.text_page.editor
         assert editor.textCursor().selectedText() == "trecho"
         _call(app, f"{base}/open", {"file": "fim", "line": "1"})
-        assert window.editor.current_path() == project / "fim.md"
+        assert window.editor.current_text() == "fim.md"
 
         status, data = _call(app, f"{base}/open", {"file": "nao-existe.md"})
         assert status == 400 and "não encontrado" in data["error"]
 
         status, data = _call(app, f"{base}/message", {"text": "Revisei o texto."})
-        assert status == 200 and "Revisei o texto." in window.output.toPlainText()
+        assert status == 200 and window._notice is not None and window._notice.text() == "Revisei o texto."
+        _call(app, f"{base}/message", {"text": "E o título."})  # does not wait for the first to be closed
+        assert window._notice.text() == "Revisei o texto.\n\nE o título."
+        window._notice.accept()
 
         editor.document().setPlainText("Fim alterado.\n")
         editor.document().setModified(True)
         status, data = _call(app, f"{base}/save", {})
         assert data["saved"] == ["fim.md"]
-        assert (project / "fim.md").read_text(encoding="utf-8") == "Fim alterado.\n"
+        assert LauFile(project).read_text("fim.md") == "Fim alterado.\n"
 
         status, data = _call(app, f"{base}/context")
         assert status == 200 and data["context"]["perito"] == "Fulano"
@@ -178,7 +182,6 @@ def test_caption_endpoints(app, project: Path, tmp_path: Path) -> None:  # type:
             {"name": "sala", "label": "Figura", "caption": "Vista geral da sala"}
         ]
         assert db.get_pic_infos(project)["sala"] == db.PicInfo("Vista geral da sala", "Figura")
-        assert "Vista geral da sala" in window.output.toPlainText()
 
         # Accepts filename with extension and updates label
         status, data = _call(
@@ -192,11 +195,11 @@ def test_caption_endpoints(app, project: Path, tmp_path: Path) -> None:  # type:
         # Open caption editor via API and verify live sync + unsaved changes via status/save
         status, data = _call(app, f"{base}/open", {"captions": "1"})
         assert status == 200 and data["opened"] == "captions"
-        assert window._caption_editor is not None
-        cards = {c.name: c for c in window._caption_editor.cards}
+        assert window._image_editor is not None
+        cards = {c.name: c for c in window._image_editor.cards}
         assert cards["sala"].caption_edit.text() == "Vista geral da sala"
 
-        # Batch JSON update (also via POST /captions) updates DB and refreshes open CaptionEditor
+        # Batch JSON update (also via POST /captions) updates DB and refreshes open ImageEditor
         status, data = _call(
             app, f"{base}/captions",
             json_body={
@@ -212,7 +215,7 @@ def test_caption_endpoints(app, project: Path, tmp_path: Path) -> None:  # type:
         assert cards["fachada"].caption_edit.text() == "Fachada revisada"
         assert cards["fachada"].label_combo.currentText() == "Imagem"
 
-        # Unsaved user edit in CaptionEditor shows up in /status and is saved by /save
+        # Unsaved user edit in ImageEditor shows up in /status and is saved by /save
         cards["sala"].caption_edit.setText("Editada pelo perito")
         status, data = _call(app, f"{base}/status")
         assert data["modified_captions"] == ["sala"]
@@ -244,9 +247,46 @@ def test_caption_endpoints(app, project: Path, tmp_path: Path) -> None:  # type:
         assert "Legendas alteradas pela IA: fachada, sala" in data["summary"]
 
         restored = restore_backup(project)
-        assert db.db_path(project) in restored
+        assert "legendas das fotos" in restored
         assert db.get_pic_infos(project)["sala"] == db.PicInfo("Legenda inicial", "Figura")
         assert db.get_pic_infos(project)["fachada"] == db.PicInfo("", "")
+    finally:
+        window.agent_api.stop()
+        window.close()
+
+
+def test_photos_inside_the_file_and_results(app, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    from PySide6.QtWidgets import QMessageBox
+
+    from laudo import photos
+    from laudo.gui.main_window import MainWindow, TextDialog
+
+    (project / "fotos").mkdir(exist_ok=True)
+    Image.new("RGB", (12, 12)).save(project / "fotos" / "sala.png")
+    window = MainWindow(project)
+    try:
+        photos.import_photos(project)
+        _status, data = _call(app, f"{window.agent_api.base_url}/captions")
+        assert data["captions"][0]["name"] == "sala" and Path(data["captions"][0]["file"]).is_file()
+
+        def wait() -> None:
+            end = time.monotonic() + 10
+            while window._busy and time.monotonic() < end:
+                app.processEvents()
+                time.sleep(0.01)
+            app.processEvents()
+
+        window._on_context()
+        wait()
+        dialog = window.findChildren(TextDialog)[0]
+        assert "Fulano" in dialog.text.toPlainText()
+        dialog.close()
+        result = project / "laudo.docx"
+        window._run_task("Gerar laudo", lambda: "pronto", after=lambda t: window._show_generated("x", t, result, False))
+        wait()
+        box = window.findChildren(QMessageBox)[-1]
+        assert box.text() == "pronto" and "Abrir pasta" in [b.text() for b in box.buttons()]
+        box.accept()
     finally:
         window.agent_api.stop()
         window.close()

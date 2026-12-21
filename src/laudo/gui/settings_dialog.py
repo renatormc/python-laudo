@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from ..ai import AI_LABELS, AI_PRESETS, DEFAULT_AI_TOOL, PROMPT_PLACEHOLDER, SYSTEM_PLACEHOLDER
 from ..config import (
     DEFAULT_OUTPUT_NAME,
+    FILE_PLACEHOLDER,
     FOLDER_PLACEHOLDER,
     MAX_EDITOR_FONT_SIZE,
     MIN_EDITOR_FONT_SIZE,
@@ -32,20 +33,23 @@ from ..config import (
     save_config,
 )
 from ..errors import LaudoError
+from . import theme
 from .project_editor import default_editor_font
 
 
 class SettingsDialog(QDialog):
     """Edits the user configuration file (~/.config/laudo/config.json)."""
 
-    def __init__(self, config: Config, folder: Path | None, parent: QWidget | None = None):
+    def __init__(self, config: Config, project: Path | None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle("Configurações")
-        self.setMinimumWidth(600)
+        self.setMinimumWidth(max(600, self.fontMetrics().averageCharWidth() * 85))
         self._config = config
-        self._folder = folder
+        self._project = project
 
         form = QFormLayout()
+        form.setVerticalSpacing(10)
+        form.setHorizontalSpacing(12)
 
         self.templates_edit = QLineEdit(config.templates_folder)
         self.templates_edit.setPlaceholderText("Pasta com uma subpasta por modelo")
@@ -63,11 +67,12 @@ class SettingsDialog(QDialog):
         self.output_edit.textChanged.connect(self._update_preview)
         form.addRow("Nome do arquivo gerado:", self.output_edit)
 
-        hint = QLabel(
+        hint = theme.WrapLabel(
             f"Sem extensão (.docx ou .pdf é acrescentado). Use <b>{FOLDER_PLACEHOLDER}</b> para inserir o nome da "
-            f"pasta de trabalho, por exemplo: <code>laudo-{FOLDER_PLACEHOLDER}</code>."
+            f"pasta, ou <b>{FILE_PLACEHOLDER}</b> para o nome do arquivo .lau, por exemplo: "
+            f"<code>laudo-{FILE_PLACEHOLDER}</code>."
         )
-        hint.setWordWrap(True)
+        theme.set_role(hint, "muted")
         form.addRow("", hint)
         self.preview = QLabel()
         form.addRow("Exemplo:", self.preview)
@@ -121,13 +126,12 @@ class SettingsDialog(QDialog):
         self.ai_command_edit.setPlaceholderText("vazio = comando padrão da ferramenta")
         self.ai_command_edit.textChanged.connect(self._update_ai_hint)
         form.addRow("Comando da IA:", self.ai_command_edit)
-        self.ai_hint = QLabel()
-        self.ai_hint.setWordWrap(True)
+        self.ai_hint = theme.WrapLabel()
+        theme.set_role(self.ai_hint, "muted")
         form.addRow("", self.ai_hint)
 
-        location = QLabel(f"Arquivo de configuração: <code>{config_path()}</code>")
-        location.setWordWrap(True)
-        location.setStyleSheet("color: gray;")
+        location = theme.WrapLabel(f"Arquivo de configuração: <code>{config_path()}</code>")
+        theme.set_role(location, "muted")
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("Salvar")
@@ -136,6 +140,8 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 18, 18, 14)
+        layout.setSpacing(14)
         layout.addLayout(form)
         layout.addWidget(location)
         layout.addWidget(buttons)
@@ -197,8 +203,8 @@ class SettingsDialog(QDialog):
         )
 
     def _update_preview(self) -> None:
-        folder = self._folder or Path.cwd()
-        stem = output_stem(folder, self._edited_config())
+        project = self._project or Path.cwd() / "laudo.lau"
+        stem = output_stem(project, self._edited_config())
         self.preview.setText(f"<code>{stem}.docx</code> &nbsp;·&nbsp; pós-edição: <code>{stem}-final.docx</code>")
 
     def _save(self) -> None:

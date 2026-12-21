@@ -9,6 +9,7 @@ from types import ModuleType
 from .config import CONFIG_KEYS, config_path, default_compile_paths, default_output, load_config, parse_value, save_config
 from .core import _build_context, compile_laudo, context_to_json, gen_laudo
 from .errors import LaudoError
+from .lau_file import DOCUMENTS, LauFile, is_lau, lau_path
 
 
 def _find_project_root() -> Path:
@@ -70,7 +71,7 @@ def _cmd_install_desktop(remove: bool) -> None:
     if remove:
         print("Desktop integration removed:")
     else:
-        print(f"Desktop integration installed: folder context menu '{MENU_LABEL}' "
+        print(f"Desktop integration installed: .lau files (double click and context menu '{MENU_LABEL}') "
               "and application menu entry 'Laudo':")
     for location in locations:
         print(f"  {location}")
@@ -79,11 +80,12 @@ def _cmd_install_desktop(remove: bool) -> None:
               "Nautilus: 'nautilus -q'; Nemo: 'nemo -q') or log out and in.")
 
 
-def _enter_dir(dir_: Path | None) -> Path:
-    """chdir into ``dir_`` (when given) and return the project folder."""
-    if dir_ is not None:
-        os.chdir(str(dir_))
-    return Path.cwd()
+def _enter_dir(project: Path | None) -> Path:
+    """The ``.lau`` file of ``project`` (a ``.lau`` file or folder; default: current folder), after
+    entering its folder."""
+    path = lau_path((project or Path.cwd()).resolve())
+    os.chdir(path.parent)
+    return path
 
 
 def _write_template_name(folder: Path, name: str) -> None:
@@ -110,10 +112,10 @@ def _cmd_gen(dir_: Path | None, debug: Path | bool, pdf: bool, output: Path | No
 
 
 def _cmd_compile(dir_: Path | None, source: Path | None, pdf: bool, output: Path | None, no_open: bool = False) -> None:
-    folder = _enter_dir(dir_)
-    default_source, default_out = default_compile_paths(folder, pdf)
-    source = source or default_source
-    output = output or default_out
+    if dir_ is not None or source is None or output is None:
+        default_source, default_out = default_compile_paths(_enter_dir(dir_), pdf)
+        source, output = source or default_source, output or default_out
+    assert source is not None and output is not None
     result = compile_laudo(source.resolve(), output.resolve())
     print(f"Compiled: {result}")
     _open_if_configured(result, no_open)
@@ -154,9 +156,22 @@ def _cmd_template(dir_: Path | None, name: str) -> None:
 
 
 def _cmd_vars(dir_: Path | None) -> None:
-    from .project_files import context_folder, read_context_txt
+    from .project_files import read_variables
+    from .variables import plain_values
 
-    print(json.dumps(read_context_txt(context_folder(_enter_dir(dir_))), indent=2, ensure_ascii=False))
+    print(json.dumps(plain_values(read_variables(_enter_dir(dir_))), indent=2, ensure_ascii=False))
+
+
+def _cmd_pack(dir_: Path | None) -> None:
+    store = LauFile(_enter_dir(dir_))
+    packed = store.pack_loose()
+    if packed:
+        print(f"Packed into {store.path}: {', '.join(packed)}")
+    else:
+        print("No loose files to pack")
+    skipped = [n for n in DOCUMENTS if store.loose_document(n) is not None]
+    if skipped:
+        print(f"Not packed (open in another program): {', '.join(skipped)}", file=sys.stderr)
 
 
 def _cmd_context(dir_: Path | None, output: Path | None) -> None:
@@ -172,6 +187,8 @@ def _cmd_context(dir_: Path | None, output: Path | None) -> None:
 
 def _cmd_init(dir_: Path | None, name: str) -> None:
     folder = _enter_dir(dir_)
+    if not folder.is_file() and not LauFile(folder).has_old_project():
+        LauFile(folder).create()
     _write_template_name(folder, name)
 
     templates_dir = load_config().templates_path
@@ -187,7 +204,7 @@ def _cmd_init(dir_: Path | None, name: str) -> None:
     from .project_files import copy_model_to_project
 
     copied = len(copy_model_to_project(name, folder))
-    print(f"Copied {copied} file(s) from {src} to {folder}")
+    print(f"Copied {copied} file(s) from {src} to {folder.name}")
 
 
 def _cmd_config(key: str | None, value: str | None) -> None:
@@ -208,12 +225,12 @@ def _cmd_config(key: str | None, value: str | None) -> None:
 
 
 def _cmd_ai(dir_: Path | None, request: str | None, files: list[Path], tool: str | None, undo: bool, check: bool) -> None:
-    from .ai import AI_PRESETS, check_session, restore_backup, run_session_here
+    from .ai import AI_PRESETS, check_session, end_session, restore_backup, run_session_here
 
     folder = _enter_dir(dir_)
     if undo:
         restored = restore_backup(folder)
-        print("Restored: " + (", ".join(p.name for p in restored) or "nothing to change"))
+        print("Restored: " + (", ".join(restored) or "nothing to change"))
         return
     if check:
         result = check_session(folder)
@@ -227,11 +244,33 @@ def _cmd_ai(dir_: Path | None, request: str | None, files: list[Path], tool: str
             raise LaudoError(f"Ferramenta de IA desconhecida: {tool}. Opções: {', '.join(AI_PRESETS)}")
         config.ai_tool, config.ai_command = tool, ""
     run_session_here(folder, files or None, request or "", config=config)
+    end_session(folder)
     result = check_session(folder)
     print()
     print(result.summary())
     if result.problems:
         sys.exit(1)
+
+
+def _cmd_photos(dir_: Path | None, action: str | None) -> None:
+    from . import photos
+
+    folder = _enter_dir(dir_)
+    if action == "import":
+        others = photos.shares_folder(folder)
+        failed = photos.import_photos(folder)
+        print(f"Photos moved into {folder}")
+        if others:
+            print(f"The fotos/ folder was kept: it is also used by {', '.join(others)}")
+        if failed:
+            print("Could not be deleted from fotos/: " + ", ".join(p.name for p in failed))
+    elif action == "export":
+        old = photos.export_photos(folder)
+        print("Photos moved to fotos/")
+        if old is not None:
+            print(f"The folder that was there is now {old.name}/")
+    else:
+        print("inside the .lau file" if photos.photos_inside(folder) else "in the fotos/ folder")
 
 
 def _ask_max_resolution() -> int:
@@ -266,21 +305,22 @@ def _cmd_reduce_images(source: Path, dest: Path, max_resolution: int | None) -> 
     print(f"Reduced images saved to {dest}")
 
 
-def _existing_dir(value: str) -> Path:
+def _existing_project(value: str) -> Path:
     p = Path(value)
-    if not p.is_dir():
-        raise argparse.ArgumentTypeError(f"not a directory: {value}")
+    if not p.is_dir() and not (is_lau(p) and p.is_file()):
+        raise argparse.ArgumentTypeError(f"not a folder or .lau file: {value}")
     return p
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Convert markdown files or open the caption editor."
+        description="Convert markdown files or open the editor."
     )
     sub = parser.add_subparsers(dest="command")
 
     gen_p = sub.add_parser("gen", help="Generate docx/pdf from markdown files.")
-    gen_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+    gen_p.add_argument("project", nargs="?", type=_existing_project, default=None, help=".lau file (or folder with one)")
+    gen_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
     gen_p.add_argument("--debug", nargs="?", const=True, default=None, type=Path, help="Print the template context before rendering, or write to a file if a path is provided")
     gen_p.add_argument("--pdf", action="store_true", help="Generate PDF instead of DOCX (requires pandoc)")
     gen_p.add_argument("--output", type=Path, default=None, help="Output file path (default: configured output name, laudo.docx/.pdf unless changed)")
@@ -289,31 +329,37 @@ def main() -> None:
     gen_p.add_argument("--no-open", action="store_true", help="Do not open the generated file, even if open_after_gen is set")
     comp_p = sub.add_parser("compile", help="Number the ${...} references of a document generated with 'gen --pos-edit'.")
     comp_p.add_argument("source", nargs="?", type=Path, default=None, help="Document generated with --pos-edit (default: <output name>.docx in working directory)")
-    comp_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+    comp_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
     comp_p.add_argument("--pdf", action="store_true", help="Generate PDF instead of DOCX")
     comp_p.add_argument("--no-open", action="store_true", help="Do not open the generated file, even if open_after_gen is set")
     comp_p.add_argument("--output", type=Path, default=None, help="Output file path (default: <output name>-final.docx/.pdf in working directory)")
-    cap_p = sub.add_parser("captions", help="Open the caption editor GUI.")
-    cap_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+    cap_p = sub.add_parser("captions", help="Open the image editor GUI (captions, names and groups of the photos).")
+    cap_p.add_argument("project", nargs="?", type=_existing_project, default=None, help=".lau file (or folder with one)")
+    cap_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
 
     gui_p = sub.add_parser("gui", help="Open the main GUI (default when no command is given).")
-    gui_p.add_argument("path", nargs="?", type=Path, default=None, help="Project folder (or a .md file in it) to open")
-    gui_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+    gui_p.add_argument("path", nargs="?", type=Path, default=None, help=".lau file (or folder with one) to open")
+    gui_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
 
-    tpl_p = sub.add_parser("template", help="Set the template name for the current folder (creates .template file).")
+    tpl_p = sub.add_parser("template", help="Select the shared model of a .lau file.")
     tpl_p.add_argument("name", help="Template name (without extension)")
-    tpl_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+    tpl_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
 
-    vars_p = sub.add_parser("vars", help="Print context.txt variables as JSON.")
-    vars_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+    pack_p = sub.add_parser("pack", help="Bring the loose files of a folder (.md, context.txt, .json, template.docx, tabelas.docx, captions) into its .lau file, creating it if needed.")
+    pack_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
+    pho_p = sub.add_parser("photos", help="Show where the photos are, or move them into (import) or out of (export) the .lau file.")
+    pho_p.add_argument("action", nargs="?", choices=("import", "export"), default=None, help="Omit to show where the photos are")
+    pho_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
+    vars_p = sub.add_parser("vars", help="Print the variables as JSON.")
+    vars_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
 
     ctx_p = sub.add_parser("context", help="Print the template context used to render the docx as JSON.")
     ctx_p.add_argument("output", nargs="?", type=Path, default=None, help="Save the context as JSON to this file instead of printing it")
-    ctx_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+    ctx_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
 
     init_p = sub.add_parser("init", help="Initialize project from a template: saves template name and copies template files.")
     init_p.add_argument("name", help="Template name (without extension)")
-    init_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+    init_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
 
     ai_p = sub.add_parser(
         "ai",
@@ -327,7 +373,7 @@ def main() -> None:
     ai_p.add_argument("--tool", default=None, help="AI tool preset: claude, opencode or antigravity (default: config ai_tool)")
     ai_p.add_argument("--check", action="store_true", help="Check the markup against the start of the last AI session")
     ai_p.add_argument("--undo", action="store_true", help="Restore the texts as they were when the last AI session started")
-    ai_p.add_argument("--dir", type=_existing_dir, default=None, help="Working directory (default: current directory)")
+    ai_p.add_argument("--dir", type=_existing_project, default=None, help=".lau file or folder with one (default: current folder)")
 
     red_p = sub.add_parser("reduce-images", help="Reduce image sizes in a folder or inside a .docx file.")
     red_p.add_argument("source", type=Path, help="Source folder or .docx file")
@@ -342,7 +388,8 @@ def main() -> None:
 
     desk_p = sub.add_parser(
         "install-desktop",
-        help="Integrate with the desktop: 'Abrir no laudo' folder context menu (Dolphin, Nemo, Nautilus or Windows Explorer), "
+        help="Integrate with the desktop: open .lau files with a double click or 'Abrir no laudo' in their context menu "
+             "(Dolphin, Nemo, Nautilus or Windows Explorer), "
              "and 'Laudo' entry in the application/Start menu.",
     )
     desk_p.add_argument("--remove", action="store_true", help="Remove the desktop integration instead")
@@ -366,15 +413,19 @@ def _dispatch(args: argparse.Namespace) -> None:
         case "install-desktop":
             _cmd_install_desktop(args.remove)
         case "gen":
-            _cmd_gen(args.dir, args.debug, args.pdf, args.output, args.template, args.pos_edit, args.no_open)
+            _cmd_gen(args.project or args.dir, args.debug, args.pdf, args.output, args.template, args.pos_edit, args.no_open)
         case "compile":
             _cmd_compile(args.dir, args.source, args.pdf, args.output, args.no_open)
         case "captions":
-            _cmd_captions(args.dir)
+            _cmd_captions(args.project or args.dir)
         case "gui":
             _cmd_gui(args.dir, args.path)
         case "template":
             _cmd_template(args.dir, args.name)
+        case "pack":
+            _cmd_pack(args.dir)
+        case "photos":
+            _cmd_photos(args.dir, args.action)
         case "vars":
             _cmd_vars(args.dir)
         case "context":

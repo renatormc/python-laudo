@@ -2,6 +2,7 @@ import json
 import re
 import shutil
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -12,21 +13,21 @@ from jinja2 import Template
 from .docx_reference_replacer import DocxReferenceReplacer, raise_reference_errors
 from .config import Config
 from .errors import ImageNotFoundError, LaudoError
-from .project_files import context_folder, read_context_txt
+from .lau_file import LauFile, is_lau
+from .project_files import read_variables, text_variable
 from .render_env import create_render_env
 from .template import get_template
+from .variables import template_values
 
 
-def _parse_context_txt(folder: Path) -> dict:
-    return dict(read_context_txt(folder))
-
-
-def _read_context_json(folder: Path) -> dict:
+def _read_context_json(files: Mapping[str, str]) -> dict:
+    """Parse ``files`` (``{file name: json}``)."""
     ctx: dict = {}
-    for json_file in sorted(folder.glob("*.json")):
-        key = json_file.stem.replace(" ", "_")
-        content = json_file.read_text(encoding="utf-8")
-        ctx[key] = json.loads(content)
+    for name, content in files.items():
+        try:
+            ctx[text_variable(name)] = json.loads(content)
+        except json.JSONDecodeError as e:
+            raise LaudoError(f"{name} não é um JSON válido: {e}") from e
     return ctx
 
 
@@ -83,12 +84,12 @@ class MarkdownContent:
     sections: dict[str, str]
     replaces: int
 
-def _read_context_markdown(folder: Path, ctx_vars: dict) -> MarkdownContent:
+def _read_context_markdown(texts: Mapping[str, str], ctx_vars: dict) -> MarkdownContent:
+    """Render ``texts`` (``{file name: markdown}``) with the variables."""
     ctx: dict = {}
     replaces = 0
-    for md_file in sorted(folder.glob("*.md")):
-        key = md_file.stem.replace(" ", "_")
-        content = md_file.read_text(encoding="utf-8")
+    for name, content in sorted(texts.items()):
+        key = text_variable(name)
         content = Template(content).render(ctx_vars)
         content, n = _replace_pos_vars(content)
         replaces += n
@@ -153,9 +154,9 @@ def _read_context_pics(folder: Path) -> PicsContext:
     from concurrent.futures import ThreadPoolExecutor
 
     from . import db
-    from .images import list_images, reduced_for, thumbnail_for
+    from .images import fotos_dir, list_images, reduced_for, thumbnail_for
 
-    fotos = folder / "fotos"
+    fotos = fotos_dir(folder)
     images = list_images(folder)
     if not images:
         return PicsContext([])
@@ -190,10 +191,10 @@ class LaudoContext:
     replaces: int
 
 def _build_context(folder: Path) -> LaudoContext:
-    ctx_folder = context_folder(folder)
-    ctx_vars = _parse_context_txt(ctx_folder)
-    ctx_vars.update(_read_context_json(ctx_folder))
-    markdown_content = _read_context_markdown(ctx_folder, ctx_vars)
+    store = LauFile(folder)
+    ctx_vars: dict = dict(template_values(read_variables(folder)))
+    ctx_vars.update(_read_context_json(store.read_data()))
+    markdown_content = _read_context_markdown(store.read_texts(), ctx_vars)
     ctx_vars.update(markdown_content.sections)
     ctx_vars["pics"] = _read_context_pics(folder)
     return LaudoContext(ctx=ctx_vars, replaces=markdown_content.replaces)
@@ -272,12 +273,14 @@ def gen_laudo(
     pos_edit: bool = False,
     config: Config | None = None,
 ) -> Path:
-    """Generate ``output`` from the project in ``folder``.
+    """Generate ``output`` from the project ``folder`` (a ``.lau`` file, or a folder with a single one).
 
     ``config`` replaces the user config file (``~/.config/laudo/config.json``) for
     template lookup; library users (e.g. web servers) pass it to stay independent
     of the account running the process.
     """
+    if is_lau(folder) and not folder.is_file() and not LauFile(folder).has_old_project():
+        raise LaudoError(f"Arquivo não encontrado: {folder}")
     template_path = template if template is not None else get_template("template", folder, config)
     if output.suffix != ".pdf":
         output = output.with_suffix(template_path.suffix)

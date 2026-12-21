@@ -176,7 +176,7 @@ def test_insert_menus_placeholders(edit):
     edit.add_insert_menus(menu)
     actions = _actions(menu)
     assert not actions["Inserir &imagem > nenhuma foto em fotos/"].isEnabled()
-    assert not actions["Inserir &variável > nenhuma variável no context.txt"].isEnabled()
+    assert not actions["Inserir &variável > nenhuma variável no laudo"].isEnabled()
 
 
 def test_editor_font_applied_in_window_and_settings_dialog(qapp, tmp_path: Path):
@@ -186,9 +186,9 @@ def test_editor_font_applied_in_window_and_settings_dialog(qapp, tmp_path: Path)
     from laudo.gui.main_window import MainWindow
     from laudo.gui.project_editor import editor_font
     from laudo.gui.settings_dialog import SettingsDialog
+    from laudo.lau_file import LauFile
 
-    (tmp_path / "a.md").write_text("Texto A\n", encoding="utf-8")
-    (tmp_path / "b.md").write_text("Texto B\n", encoding="utf-8")
+    LauFile(tmp_path).update({"a.md": "Texto A\n", "b.md": "Texto B\n"})
 
     # Opening SettingsDialog with defaults and saving without touching font keeps defaults
     dlg = SettingsDialog(Config(), tmp_path)

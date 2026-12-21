@@ -1,75 +1,39 @@
-"""Project files edited by the GUI: ``context.txt``, the ``.md`` texts and shared models.
+"""Project files edited by the GUI: the variables, the ``.md`` texts and shared models.
 
-Texts and variables are read from ``context/`` when that subfolder exists, else from the
-project folder (``context_folder``). A shared model is a subfolder of the templates folder;
-its non-``.docx`` files are copied into new projects (``laudo init``) and
-"Salvar como modelo" copies the project's ``.md`` files and ``context.txt`` back into it.
+They live in the project's ``.lau`` file (see ``lau_file``). A shared model is a subfolder of the
+templates folder; its texts, variables and data (in a ``.lau`` file or loose) go into the new
+project's ``.lau`` (``laudo init``), its other non-``.docx`` files are copied next to it, and
+"Salvar como modelo" copies the project's texts and variables back into the model.
 """
 
 import shutil
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from .config import load_config
-from .errors import LaudoError
-
-CONTEXT_TXT = "context.txt"
-MD_SUFFIX = ".md"
-_TEMPLATE_REF = Path(".laudo") / ".template"
-
-
-class ProjectFileError(LaudoError):
-    """Invalid name, missing templates folder or similar problem with project files."""
-
-
-def context_folder(folder: Path) -> Path:
-    """Where context.txt / .json / .md are read from (``context/`` when it exists)."""
-    sub = folder / "context"
-    return sub if sub.is_dir() else folder
-
-
-# ---------------------------------------------------------------- context.txt
-def _parse_line(line: str) -> tuple[str, str] | None:
-    """``(key, value)`` for a variable line; None for blanks, comments and lines without ``=``."""
-    stripped = line.strip()
-    if not stripped or stripped.startswith("#") or "=" not in stripped:
-        return None
-    key, _, value = stripped.partition("=")
-    key = key.strip()
-    return (key, value.strip()) if key else None
+from .lau_file import (
+    MD_SUFFIX,
+    MODEL_ENTRY,
+    VARIABLES_JSON,
+    LauFile,
+    ProjectFileError,
+    display_name,
+    is_lau,
+    is_text_name,
+    project_dir,
+    read_loose,
+    upgrade_variables,
+)
+from .variables import Variable, parse_variables, render_variables
 
 
-def read_context_txt(folder: Path) -> dict[str, str]:
-    ctx_file = folder / CONTEXT_TXT
-    if not ctx_file.is_file():
-        return {}
-    context: dict[str, str] = {}
-    for line in ctx_file.read_text(encoding="utf-8").splitlines():
-        parsed = _parse_line(line)
-        if parsed is not None:
-            context[parsed[0]] = parsed[1]
-    return context
+# ---------------------------------------------------------------- variables
+def read_variables(project: Path) -> dict[str, Variable]:
+    return parse_variables(LauFile(project).read_text(VARIABLES_JSON) or "")
 
 
-def write_context_txt(folder: Path, variables: dict[str, str]) -> Path:
-    """Write ``variables`` keeping comments, blank lines, order and untouched lines as they were."""
-    path = folder / CONTEXT_TXT
-    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-    out: list[str] = []
-    written: set[str] = set()
-    for line in lines:
-        parsed = _parse_line(line)
-        if parsed is None:
-            out.append(line)
-            continue
-        key, old_value = parsed
-        if key not in variables or key in written:
-            continue  # removed, or a duplicate of an earlier line
-        value = variables[key]
-        out.append(line if value == old_value else f"{key} = {value}")
-        written.add(key)
-    out.extend(f"{key} = {value}" for key, value in variables.items() if key not in written)
-    path.write_text("\n".join(out) + "\n", encoding="utf-8")
-    return path
+def write_variables(project: Path, variables: Mapping[str, Variable]) -> None:
+    LauFile(project).update({VARIABLES_JSON: render_variables(variables)})
 
 
 def normalize_name(name: str) -> str:
@@ -89,50 +53,45 @@ def variable_name_error(name: str) -> str | None:
 
 
 # ---------------------------------------------------------------- markdown texts
-def markdown_files(folder: Path) -> list[Path]:
-    return sorted(p for p in folder.glob(f"*{MD_SUFFIX}") if p.is_file())
+def text_variable(name: str) -> str:
+    """Context key of the text ``name`` (e.g. ``exame local.md`` → ``exame_local``)."""
+    return Path(name).stem.replace(" ", "_")
 
 
-def text_variable(path: Path) -> str:
-    """Context key of a ``.md`` file (same rule as ``core._read_context_markdown``)."""
-    return path.stem.replace(" ", "_")
-
-
-def markdown_name_error(folder: Path, stem: str, current: Path | None = None) -> str | None:
-    """Why ``<stem>.md`` cannot be created in ``folder`` (or ``current`` renamed to it)."""
+def markdown_name_error(
+    existing: Iterable[str], stem: str, current: str | None = None, suffix: str = MD_SUFFIX
+) -> str | None:
+    """Why ``<stem><suffix>`` cannot be created among the ``existing`` texts (or ``current`` renamed to it)."""
     stem = stem.strip()
     if not stem:
         return "O nome não pode ficar vazio."
     if any(c in stem for c in '/\\:*?"<>|') or stem.startswith("."):
-        return f"Nome de arquivo inválido: {stem!r}."
+        return f"Nome inválido: {stem!r}."
     error = variable_name_error(stem.replace(" ", "_"))
     if error:
         return error
-    target = folder / f"{stem}{MD_SUFFIX}"
-    for other in markdown_files(folder):
-        if current is not None and other.resolve() == current.resolve():
+    target = f"{stem}{suffix}"
+    if target.lower() == VARIABLES_JSON:
+        return f"O nome {VARIABLES_JSON!r} é reservado para as variáveis."
+    for other in existing:
+        if other == current:
             continue
-        if other.name.lower() == target.name.lower():
-            return f"Já existe o arquivo {other.name}."
+        if other.lower() == target.lower():
+            return f"Já existe {display_name(other)!r}."
         if text_variable(other) == text_variable(target):
-            return f"{other.name} já gera a variável {text_variable(target)!r}."
+            return f"{display_name(other)!r} já gera a variável {text_variable(target)!r}."
     return None
 
 
 # ---------------------------------------------------------------- shared models
-def read_template_name(folder: Path) -> str | None:
-    ref = folder / _TEMPLATE_REF
-    if not ref.is_file():
-        return None
-    name = Path(ref.read_text(encoding="utf-8").strip()).stem
-    return name or None
+def read_template_name(project: Path) -> str | None:
+    """The shared model selected for ``project``."""
+    data = LauFile(project).read_internal(MODEL_ENTRY)
+    return Path(data.decode("utf-8", errors="replace").strip()).stem or None if data else None
 
 
-def write_template_name(folder: Path, name: str) -> Path:
-    ref = folder / _TEMPLATE_REF
-    ref.parent.mkdir(parents=True, exist_ok=True)
-    ref.write_text(f"{name}\n", encoding="utf-8")
-    return ref
+def write_template_name(project: Path, name: str) -> None:
+    LauFile(project).update({MODEL_ENTRY: f"{name}\n"})
 
 
 def templates_dir() -> Path:
@@ -158,44 +117,73 @@ def model_dir(name: str) -> Path:
     return templates_dir() / name
 
 
-def model_files(name: str) -> list[Path]:
-    """Files a model copies into new projects: everything except ``.docx``."""
+def _model_contents(name: str) -> tuple[dict[str, bytes], list[Path]]:
+    """Texts/variables of model ``name`` and its other files (everything else except ``.docx``)."""
     src = model_dir(name)
     if not src.is_dir():
         raise ProjectFileError(f"Modelo não encontrado: {src}")
-    return sorted(p for p in src.iterdir() if p.is_file() and p.suffix.lower() != ".docx")
+    store = LauFile(src, shared_model=True)
+    loose = read_loose(src)
+    texts = store.read_all() if store.is_packed else upgrade_variables(loose)
+    others = sorted(
+        p for p in src.iterdir()
+        if p.is_file() and p.suffix.lower() != ".docx" and not is_lau(p) and p.name not in loose
+    )
+    return texts, others
 
 
-def copy_model_to_project(name: str, folder: Path, *, overwrite: bool = True) -> list[Path]:
-    """Select model ``name`` for ``folder`` and copy its files (into ``context/`` when it exists)."""
-    dest_dir = context_folder(folder)
-    copied: list[Path] = []
-    for src in model_files(name):
-        dest = dest_dir / src.name
-        if dest.exists() and not overwrite:
-            continue
-        shutil.copy2(src, dest)
-        copied.append(dest)
-    write_template_name(folder, name)
-    return copied
+def model_files(name: str) -> list[str]:
+    """Names of the files a model gives to new projects."""
+    texts, others = _model_contents(name)
+    return sorted([*texts, *(p.name for p in others)])
 
 
-def project_model_files(folder: Path) -> list[Path]:
-    """Files "Salvar como modelo" copies: the ``.md`` texts and ``context.txt``."""
-    src = context_folder(folder)
-    files = markdown_files(src)
-    if (src / CONTEXT_TXT).is_file():
-        files.append(src / CONTEXT_TXT)
-    return files
+def existing_model_files(name: str, project: Path) -> list[str]:
+    """Which of ``model_files(name)`` the project already has."""
+    texts, others = _model_contents(name)
+    current = LauFile(project).names()
+    dest_dir = project_dir(project)
+    return sorted([*(n for n in texts if n in current), *(p.name for p in others if (dest_dir / p.name).exists())])
 
 
-def save_project_as_model(folder: Path, name: str) -> list[Path]:
-    """Copy the project's ``.md`` files and ``context.txt`` into model ``name`` (created if needed)."""
+def copy_model_to_project(name: str, project: Path, *, overwrite: bool = True) -> list[str]:
+    """Select model ``name`` for ``project`` and copy its files: texts, variables and data into the
+    ``.lau`` file, the others next to it."""
+    texts, others = _model_contents(name)
+    skip = set() if overwrite else set(existing_model_files(name, project))
+    changes: dict[str, str | bytes | None] = {n: data for n, data in texts.items() if n not in skip}
+    copied = list(changes)
+    LauFile(project).update({**changes, MODEL_ENTRY: f"{name}\n"})
+    for src in others:
+        if src.name not in skip:
+            shutil.copy2(src, project_dir(project) / src.name)
+            copied.append(src.name)
+    return sorted(copied)
+
+
+def project_model_files(project: Path) -> dict[str, bytes]:
+    """What "Salvar como modelo" copies: the texts and variables (not the data of the case)."""
+    return {n: data for n, data in LauFile(project).read_all().items() if is_text_name(n) or n == VARIABLES_JSON}
+
+
+def save_project_as_model(project: Path, name: str) -> list[str]:
+    """Copy the project's texts and variables into model ``name`` (created if needed).
+
+    They go into the model's ``.lau`` file, except when the model still has loose files: models
+    are shared, and people with an older laudo only read the loose ones.
+    """
     dest_dir = model_dir(name)
+    files = project_model_files(project)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    copied: list[Path] = []
-    for src in project_model_files(folder):
-        dest = dest_dir / src.name
-        shutil.copy2(src, dest)
-        copied.append(dest)
-    return copied
+    store = LauFile(dest_dir, shared_model=True)
+    if not store.is_packed and read_loose(dest_dir):
+        for file_name, data in files.items():
+            (dest_dir / file_name).write_bytes(data)
+    elif files:
+        store.update(files)
+    return list(files)
+
+
+def model_text_names(name: str) -> list[str]:
+    """Texts/variables already in model ``name`` (empty when it does not exist)."""
+    return list(_model_contents(name)[0]) if model_dir(name).is_dir() else []

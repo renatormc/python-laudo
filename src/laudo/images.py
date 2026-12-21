@@ -1,41 +1,54 @@
 """Image listing, thumbnails and reduced copies for a project's ``fotos/`` folder.
 
-Every function takes an optional ``folder`` (the project folder). When omitted,
+Every function takes an optional ``folder`` (the project: its ``.lau`` file or folder). When omitted,
 the current working directory is used, which keeps the old call style working.
 Passing ``folder`` explicitly is preferred: it avoids ``os.chdir`` and is safe
 to call from background threads.
 """
+import hashlib
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
 from . import db
+from .lau_file import LauFile, find_lau_files, is_lau, project_dir
+from .tempfiles import temp_dir
 
-_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tiff", ".tif", ".webp"}
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tiff", ".tif", ".webp"}
 _THUMB_MAX = 300
 _REDUCED_MAX = 450
 _JPEG_MODES = {"RGB", "L", "CMYK"}
 
 
 def _root(folder: Path | None) -> Path:
-    return folder if folder is not None else Path.cwd()
-
-
-def _fotos_dir(folder: Path | None = None) -> Path:
-    return _root(folder) / "fotos"
+    return project_dir(folder) if folder is not None else Path.cwd()
 
 
 def fotos_dir(folder: Path | None = None) -> Path:
-    """Public accessor for the project's ``fotos/`` folder."""
-    return _fotos_dir(folder)
+    """Folder with the photos of the project: ``fotos/`` next to the ``.lau`` file, or a temporary copy
+    of the ones inside it (see ``LauFile.photos_dir``)."""
+    project = folder if folder is not None else Path.cwd()
+    if not is_lau(project) and len(find_lau_files(project)) > 1:
+        return project / "fotos"  # which file is not known, but they share the folder
+    return LauFile(project).photos_dir()
 
 
 def _thumbs_dir(folder: Path | None = None) -> Path:
-    return _root(folder) / ".laudo" / "thumbs"
+    """Per-process cache: remade when needed, so that nothing is left next to the photos."""
+    key = hashlib.sha256(str(_root(folder).resolve()).encode()).hexdigest()[:16]
+    return temp_dir() / "fotos" / key
 
 
-def _is_image(path: Path) -> bool:
-    return path.suffix.lower() in _IMAGE_EXTENSIONS and path.is_file()
+def _cached_path(original: Path, folder: Path | None, kind: str) -> Path:
+    """Where the ``kind`` copy of ``original`` goes. The file's date and size are in the path because
+    photos can be renamed: ``sala`` may be another picture now."""
+    stat = original.stat()
+    key = hashlib.sha256(f"{original.resolve()}|{stat.st_mtime_ns}|{stat.st_size}".encode()).hexdigest()[:12]
+    return _thumbs_dir(folder) / key / f"{original.stem}_{kind}.jpg"
+
+
+def is_image(path: Path) -> bool:
+    return path.suffix.lower() in IMAGE_EXTENSIONS and path.is_file()
 
 
 def _is_fresh(cached: Path, source: Path) -> bool:
@@ -59,23 +72,23 @@ def _save_resized(img: Image.Image, dest: Path, max_size: int) -> None:
 
 
 def list_images(folder: Path | None = None) -> list[Path]:
-    fotos = _fotos_dir(folder)
+    fotos = fotos_dir(folder)
     if not fotos.is_dir():
         return []
-    return sorted(p for p in fotos.rglob("*") if _is_image(p))
+    return sorted(p for p in fotos.rglob("*") if is_image(p))
 
 
 def get_image_path(name: str, folder: Path | None = None) -> Path | None:
-    fotos = _fotos_dir(folder)
+    fotos = fotos_dir(folder)
     if not fotos.is_dir():
         return None
     # One directory walk instead of one rglob per extension (and per case).
-    return next((p for p in fotos.rglob(f"{name}.*") if p.stem == name and _is_image(p)), None)
+    return next((p for p in fotos.rglob(f"{name}.*") if p.stem == name and is_image(p)), None)
 
 
 def thumbnail_for(original: Path, folder: Path | None = None, *, source: Path | None = None) -> Path:
     """Thumbnail of ``original``; ``source`` may be a smaller copy to resize from."""
-    thumb = _thumbs_dir(folder) / f"{original.stem}_thumb.jpg"
+    thumb = _cached_path(original, folder, "thumb")
     src = source or original
     if not _is_fresh(thumb, src):
         with Image.open(src) as img:
@@ -85,7 +98,7 @@ def thumbnail_for(original: Path, folder: Path | None = None, *, source: Path | 
 
 def reduced_for(original: Path, folder: Path | None = None) -> Path:
     """Copy of ``original`` limited to ``_REDUCED_MAX`` px, or ``original`` if already small."""
-    reduced = _thumbs_dir(folder) / f"{original.stem}_reduced.jpg"
+    reduced = _cached_path(original, folder, "reduced")
     if _is_fresh(reduced, original):
         return reduced
     with Image.open(original) as img:  # only the header is read until resizing

@@ -20,53 +20,42 @@ Para atualizar depois: `pipx upgrade laudo`
 
 ## Primeiros passos
 
-1. Crie uma pasta para o laudo:
+1. Abra o programa (comando `laudo`, ou o atalho **Laudo** no menu do sistema) e crie o laudo em **Arquivo → Novo laudo…**. Ele é um único arquivo, com a extensão `.lau`.
+
+2. Coloque as fotos numa pasta `fotos/`, ao lado do arquivo:
 
    ```
-   meu_laudo/
-   ├── template.docx    # o modelo do Word
-   ├── context.txt      # (opcional) variáveis
-   ├── laudo.md         # o seu texto
-   ├── tabelas.docx     # (opcional) tabelas prontas
-   └── fotos/           # as suas fotos
+   meu_caso/
+   ├── caso.lau     # textos, variáveis, legendas, template e tabelas
+   └── fotos/       # as suas fotos
    ```
 
-2. Abra o programa dentro dessa pasta:
+   Se você já tem um `template.docx`, coloque-o nessa pasta também.
 
-   ```bash
-   cd meu_laudo
-   laudo
-   ```
-
-3. Na janela, à esquerda, aparecem **Variáveis** (o `context.txt`, editado como formulário) e cada arquivo `.md` da pasta. Edite e salve com Ctrl+S; o **+** cria um texto novo. No texto, o clique com o botão direito insere fotos (`image`, `image_group`), tabelas, citações de fotos, variáveis e formatação.
-   - **Legendas** — escreva uma legenda para cada foto.
+3. Na janela, à esquerda, aparecem **Variáveis** (nome, tipo e valor de cada uma) e cada texto do laudo, todos guardados no `.lau`. Edite e salve com Ctrl+S; o **+** cria um texto novo. No texto, o clique com o botão direito insere fotos (`image`, `image_group`), tabelas, citações de fotos, variáveis e formatação.
+   - **Imagens** — escreva as legendas das fotos, renomeie várias de uma vez e organize-as em grupos. Ali você também pode mover as fotos para dentro do `.lau`, para ter um arquivo só.
    - **Gerar laudo** — cria o `laudo.docx` (marque **PDF** para gerar `laudo.pdf`).
-   - **Editar template** / **Editar tabelas** — abrem o `template.docx` e o `tabelas.docx` no Word/LibreOffice (se o `tabelas.docx` não existir, ele é criado com os estilos do template).
+   - **Template** / **Tabelas** — abrem o `template.docx` e o `tabelas.docx` no Word/LibreOffice; o que você salvar volta para o `.lau` (se o `tabelas.docx` não existir, ele é criado com os estilos do template).
 
-Para abrir o laudo pelo menu do sistema ou clicando com o botão direito numa pasta, use **Ferramentas → Integrar ao sistema…** (ou `laudo install-desktop`).
+Para abrir arquivos `.lau` com dois cliques (ou com o botão direito) e ter o programa no menu do sistema, use **Ferramentas → Integrar ao sistema…** (ou `laudo install-desktop`).
 
-Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{pasta}` para incluir o nome da pasta do laudo, ex.: `laudo-{pasta}`) e marcar **Abrir laudo após gerar** para o documento abrir sozinho no Word/LibreOffice.
+Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{arquivo}` para incluir o nome do arquivo `.lau`, ou `{pasta}` para o da pasta, ex.: `laudo-{arquivo}`) e marcar **Abrir laudo após gerar** para o documento abrir sozinho no Word/LibreOffice.
 
-Prefere o terminal? `laudo gen` cria o `laudo.docx`, e `laudo gen --pdf` cria o `laudo.pdf`.
+Laudos feitos em versões anteriores (arquivos soltos numa pasta) são convertidos ao abrir a pasta: **Arquivo → Converter pasta antiga…**.
+
+Prefere o terminal? Na pasta do laudo, `laudo gen` cria o `laudo.docx`, e `laudo gen --pdf` cria o `laudo.pdf`.
 
 ## Escrevendo o laudo
 
-### Texto (arquivos `.md`)
+### Textos
 
 Escreva normalmente em Markdown: `# Título`, `## Subtítulo`, `**negrito**`, `*itálico*` e `- listas`.
 
-Cada arquivo `.md` vira uma variável no modelo, com o nome do arquivo. Por exemplo, o `laudo.md` é inserido onde o modelo tiver `{{p laudo|markdown }}`.
+Cada texto vira uma variável no modelo, com o nome dele. Por exemplo, o texto `laudo` é inserido onde o modelo tiver `{{p laudo|markdown }}`.
 
-### Variáveis (`context.txt`)
+### Variáveis
 
-Uma variável por linha:
-
-```
-requisitante = Delegacia de Anápolis
-data_pericia = 15/10/2026
-```
-
-Use-as no modelo ou no texto como `{{ requisitante }}`.
+Cadastre-as no item **Variáveis** da janela, com nome, tipo (texto, número, sim/não, data, lista…) e valor. Use `{{ nome }}` nos textos e no modelo.
 
 ### Fotos
 
@@ -86,17 +75,17 @@ Dentro do texto:
 
 ### Tabelas
 
-Monte as tabelas no Word, num arquivo `tabelas.docx` na pasta do laudo, e dê um **título** a cada uma (botão direito na tabela → **Propriedades da Tabela** → **Texto Alt** → **Título**). No texto, escreva sozinho na linha:
+Monte as tabelas no Word, no arquivo `tabelas.docx` do laudo (botão **Tabelas**), e dê um **título** a cada uma (botão direito na tabela → **Propriedades da Tabela** → **Texto Alt** → **Título**). No texto, escreva sozinho na linha:
 
 ```
 table(Valores)
 ```
 
-A tabela com o título `Valores` é copiada para esse ponto, com a formatação. No modelo, use `{{p table("Valores") }}`. O botão **Editar tabelas** abre o `tabelas.docx` (ou cria um, com os estilos do template).
+A tabela com o título `Valores` é copiada para esse ponto, com a formatação. No modelo, use `{{p table("Valores") }}`. O botão **Tabelas** abre o `tabelas.docx` (ou cria um, com os estilos do template).
 
 ### Editar o documento antes de numerar
 
-Marque **Pós-edição** antes de **Gerar laudo** (ou use `laudo gen --pos-edit`): as marcações `${...}` ficam no documento sem numerar. Edite o `laudo.docx` no Word e depois clique em **Substituir referências** (ou `laudo compile`) para gerar o `laudo-final.docx` numerado.
+Marque **Pós-edição** antes de **Gerar laudo** (ou use `laudo gen --pos-edit`): as marcações `${...}` ficam no documento sem numerar. Edite o `laudo.docx` no Word e depois clique em **Referências** (ou `laudo compile`) para gerar o `laudo-final.docx` numerado.
 
 ### Modelos compartilhados (opcional)
 
@@ -106,18 +95,19 @@ Se você guarda os modelos numa pasta (uma subpasta por modelo, cada uma com seu
 laudo init <nome-do-modelo>
 ```
 
-Na janela, **Arquivo → Novo a partir de modelo…** faz o mesmo, e **Arquivo → Salvar como modelo…** copia os `.md` e o `context.txt` do laudo para a pasta do modelo, para reaproveitar nos próximos.
+Na janela, **Arquivo → Novo a partir de modelo…** faz o mesmo, e **Arquivo → Salvar como modelo…** copia os textos e as variáveis do laudo para o modelo, para reaproveitar nos próximos.
 
 ## Outros comandos
 
 | Comando | O que faz |
 |---|---|
 | `laudo` | abre a janela principal |
-| `laudo gen [--pdf]` | gera o laudo |
+| `laudo gen [arquivo.lau] [--pdf]` | gera o laudo |
 | `laudo gen --pos-edit` / `laudo compile` | gera sem numerar as referências / numera depois de editar |
-| `laudo captions` | abre só o editor de legendas |
+| `laudo pack` | reúne num `.lau` os arquivos soltos na pasta (`.md`, `context.txt`, `.json`, `template.docx`, `tabelas.docx`) |
+| `laudo captions` | abre só o editor de imagens (legendas, nomes e grupos) |
 | `laudo config` | mostra ou altera as configurações (pasta de modelos, nome do arquivo gerado, abrir após gerar) |
-| `laudo install-desktop` | coloca o **Laudo** no menu de aplicativos / Menu Iniciar e adiciona **Abrir no laudo** ao menu das pastas (Dolphin, Nemo, Nautilus e Windows) |
+| `laudo install-desktop` | faz os arquivos `.lau` abrirem com dois cliques, adiciona **Abrir no laudo** ao menu de contexto deles e coloca o **Laudo** no menu de aplicativos / Menu Iniciar (Dolphin, Nemo, Nautilus e Windows) |
 | `laudo reduce-images fotos fotos` | reduz fotos grandes (você escolhe o tamanho máximo). **Sobrescreve os originais**: use outra pasta de destino para preservá-los |
 | `laudo --help` | lista todos os comandos e opções |
 

@@ -1,3 +1,4 @@
+import io
 import zipfile
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from docx.oxml.ns import qn
 from lxml import etree
 
 from laudo import convert
+from laudo.lau_file import LauFile
 from laudo.core import _replace_pos_vars
 from laudo.errors import TableNotFoundError
 
@@ -23,6 +25,12 @@ def _add_titled_table(doc, title: str, rows: list[list[str]]) -> None:
     table._tbl.tblPr.append(caption)
 
 
+def _save(doc, folder: Path, name: str) -> None:
+    buf = io.BytesIO()
+    doc.save(buf)
+    LauFile(folder).update({name: buf.getvalue()})
+
+
 @pytest.fixture
 def tables_project(sample_project: Path) -> Path:
     doc = Document()
@@ -31,7 +39,7 @@ def tables_project(sample_project: Path) -> Path:
     doc.add_paragraph("outro texto")
     _add_titled_table(doc, "Pessoas envolvidas", [["Nome"], ["Fulano"]])
     doc.add_table(rows=1, cols=1).cell(0, 0).text = "sem título"
-    doc.save(str(sample_project / "tabelas.docx"))
+    _save(doc, sample_project, "tabelas.docx")
     return sample_project
 
 
@@ -39,7 +47,7 @@ def _write_template(folder: Path, *paragraphs: str) -> None:
     doc = Document()
     for text in paragraphs:
         doc.add_paragraph(text)
-    doc.save(str(folder / "template.docx"))
+    _save(doc, folder, "template.docx")
 
 
 def _tables_text(path: Path) -> list[list[list[str]]]:
@@ -66,7 +74,7 @@ def test_tabela_title_is_case_and_space_insensitive(tables_project: Path):
 @pytest.mark.parametrize("macro", ["table", "tabela"])
 def test_table_macro_in_markdown(tables_project: Path, macro: str):
     md = f"Veja:\n\n{macro}(Valores)\n\nimage(logo)\n\n{macro}(Pessoas envolvidas)\n\nFim."
-    (tables_project / "intro.md").write_text(md, encoding="utf-8")
+    LauFile(tables_project).update({"intro.md": md})
     _write_template(tables_project, "{{p intro|markdown }}")
     out = convert(tables_project, tables_project / "laudo.docx")
     tables = _tables_text(out)
@@ -105,7 +113,7 @@ def test_tabela_duplicate_titles(sample_project: Path):
     doc = Document()
     _add_titled_table(doc, "X", [["1"]])
     _add_titled_table(doc, "x", [["2"]])
-    doc.save(str(sample_project / "tabelas.docx"))
+    _save(doc, sample_project, "tabelas.docx")
     _write_template(sample_project, '{{p tabela("X") }}')
     with pytest.raises(TableNotFoundError, match="mais de uma tabela"):
         convert(sample_project, sample_project / "laudo.docx")
@@ -118,7 +126,7 @@ def _body_layout(path: Path) -> list[str]:
 
 
 def test_table_has_blank_line_before_and_after(tables_project: Path):
-    (tables_project / "intro.md").write_text("Texto acima.\n\ntable(Valores)\n\nTexto abaixo.", encoding="utf-8")
+    LauFile(tables_project).update({"intro.md": "Texto acima.\n\ntable(Valores)\n\nTexto abaixo."})
     _write_template(tables_project, "{{p intro|markdown }}")
     out = convert(tables_project, tables_project / "laudo.docx")
     layout = _body_layout(out)
@@ -172,8 +180,8 @@ def test_create_tables_file_without_template(tmp_path: Path):
 def test_created_tables_file_works_with_table_macro(sample_project: Path):
     from laudo.globals.table_func import create_tables_file
 
-    create_tables_file(sample_project / "tabelas.docx", sample_project / "template.docx")
-    (sample_project / "intro.md").write_text("Veja:\n\ntable(Exemplo)\n", encoding="utf-8")
+    create_tables_file(sample_project / "tabelas.docx", None)  # loose: used while not in context.zip
+    LauFile(sample_project).update({"intro.md": "Veja:\n\ntable(Exemplo)\n"})
     _write_template(sample_project, "{{p intro|markdown }}")
     out = convert(sample_project, sample_project / "laudo.docx")
     assert _tables_text(out) == [[["Coluna 1", "Coluna 2"], ["valor", "valor"]]]

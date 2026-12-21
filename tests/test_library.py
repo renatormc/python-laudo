@@ -6,6 +6,8 @@ import pytest
 from PIL import Image
 
 import laudo
+from laudo.lau_file import LauFile
+from laudo.project_files import write_template_name
 from laudo import CaptionUpdate, ImageNotFoundError, LaudoError, Project, captions, db
 
 
@@ -87,6 +89,8 @@ def test_project_facade(photos_project: Path, tmp_path: Path, monkeypatch: pytes
     assert proj.variables() == {"author": "John Doe", "title": "My Doc"}
     proj.update_variables(title="Novo")
     assert proj.variables()["title"] == "Novo"
+    proj.update_variables(cols=2, urgente=True)
+    assert proj.variables() == {"author": "John Doe", "title": "Novo", "cols": 2, "urgente": True}
     assert set(proj.texts()) == {"intro", "chapter_1"}
     assert proj.read_text("intro.md").startswith("# Introduction")
     proj.write_text("conclusao", "Fim.")
@@ -135,9 +139,8 @@ def test_explicit_config_ignores_user_file(sample_project: Path, tmp_path: Path)
     shared = tmp_path / "modelos"
     (shared / "pericia").mkdir(parents=True)
     Document().save(str(shared / "pericia" / "template.docx"))
-    (sample_project / "template.docx").unlink()
-    (sample_project / ".laudo").mkdir(exist_ok=True)
-    (sample_project / ".laudo" / ".template").write_text("pericia", encoding="utf-8")
+    LauFile(sample_project).update({"template.docx": None})
+    write_template_name(sample_project, "pericia")
     save_config(Config(templates_folder=str(tmp_path / "outra"), output_name="errado"))
 
     proj = Project(sample_project, config=Config(templates_folder=str(shared), output_name="caso-{pasta}"))
@@ -146,6 +149,23 @@ def test_explicit_config_ignores_user_file(sample_project: Path, tmp_path: Path)
     assert laudo.convert(sample_project, tmp_path / "a.docx", config=Config(templates_folder=str(shared))).is_file()
     with pytest.raises(laudo.TemplateNotFoundError):
         laudo.convert(sample_project, tmp_path / "b.docx")  # user file points elsewhere
+
+
+def test_set_template_and_tables(sample_project: Path, tmp_path: Path) -> None:
+    from docx import Document
+
+    source = tmp_path / "novo.docx"
+    doc = Document()
+    doc.add_paragraph("novo template")
+    doc.save(str(source))
+    proj = Project(sample_project)
+    proj.generate()  # the previous template is already in use
+    proj.set_template(source)
+    proj.set_tables(source)
+    assert proj.template_path().read_bytes() == source.read_bytes()
+    assert Document(str(proj.generate())).paragraphs[0].text == "novo template"
+    with pytest.raises(LaudoError, match="docx"):
+        proj.set_tables(__file__)
 
 
 def test_gui_missing_message() -> None:

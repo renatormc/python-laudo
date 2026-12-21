@@ -8,6 +8,7 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
+from laudo.lau_file import TABLES_DOCX, LauFile, lau_path
 from laudo.custom_types import RenderEnv
 from laudo.errors import TableNotFoundError
 from laudo.subdoc import new_subdoc
@@ -16,16 +17,18 @@ if TYPE_CHECKING:
     from docxtpl import Subdoc
     from lxml.etree import _Element  # type: ignore[import-untyped]
 
-TABLES_FILENAME = "tabelas.docx"
+TABLES_FILENAME = TABLES_DOCX
 
 
 def tables_candidates(workdir: Path) -> list[Path]:
     """Where ``tabelas.docx`` is looked for, in order."""
-    return [workdir / TABLES_FILENAME, workdir / "context" / TABLES_FILENAME]
+    lau = lau_path(workdir)
+    return [lau, lau.parent / TABLES_FILENAME, lau.parent / "context" / TABLES_FILENAME]
 
 
 def find_tables_file(workdir: Path) -> Path | None:
-    return next((p for p in tables_candidates(workdir) if p.is_file()), None)
+    """``tabelas.docx`` of the project (the synced copy of the ``.lau`` entry, or a loose file)."""
+    return LauFile(workdir).document_path(TABLES_FILENAME)
 
 
 def table_title(tbl: _Element) -> str:
@@ -92,7 +95,7 @@ class TableFunc:
             if titles
             else "Nenhuma tabela do arquivo tem título (Propriedades da Tabela → Texto Alt → Título)."
         )
-        return TableNotFoundError(f"Tabela '{name}' usada em table({name}) não encontrada em {source}. {hint}")
+        return TableNotFoundError(f"Tabela '{name}' usada em table({name}) não encontrada em {source.name}. {hint}")
 
     def __call__(self, name: str, space: bool = True) -> Subdoc:
         """``space`` adds an empty paragraph before and after the table.

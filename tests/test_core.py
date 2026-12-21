@@ -58,7 +58,7 @@ def test_read_context_json(tmp_path: Path):
     folder = tmp_path / "proj"
     folder.mkdir()
     (folder / "data.json").write_text('{"foo": "bar"}', encoding="utf-8")
-    ctx = _read_context_json(folder)
+    ctx = _read_context_json({p.name: p.read_text(encoding="utf-8") for p in folder.glob("*.json")})
     assert ctx == {"data": {"foo": "bar"}}
 
 
@@ -151,23 +151,17 @@ def test_read_markdown_with_jinja_substitution():
     assert "section_b" in result
 
 
-def test_read_context_markdown_with_sections(tmp_path: Path):
-    folder = tmp_path / "proj"
-    folder.mkdir()
+def test_read_context_markdown_with_sections():
     content = "[[historico]]\n# Histórico\n\nConteúdo histórico.\n\n[[conclusao]]\n# Conclusão\n\nConclusão do caso."
-    (folder / "report.md").write_text(content, encoding="utf-8")
-    ctx = _read_context_markdown(folder, {}).sections
+    ctx = _read_context_markdown({"report.md": content}, {}).sections
     assert "historico" in ctx
     assert "conclusao" in ctx
     assert "# Histórico" in ctx["historico"]
     assert "Conclusão do caso." in ctx["conclusao"]
 
 
-def test_read_context_markdown(tmp_path: Path):
-    folder = tmp_path / "proj"
-    folder.mkdir()
-    (folder / "hello.md").write_text("# Hello {{ name }}", encoding="utf-8")
-    ctx = _read_context_markdown(folder, {"name": "World"}).sections
+def test_read_context_markdown():
+    ctx = _read_context_markdown({"hello.md": "# Hello {{ name }}"}, {"name": "World"}).sections
     assert ctx["hello"] == "# Hello World"
 
 

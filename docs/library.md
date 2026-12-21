@@ -29,24 +29,23 @@ Instalado assim, **sem** o extra `[gui]`, o pacote não traz a interface gráfic
 
 ## Visão geral
 
-A biblioteca trabalha sobre uma **pasta de projeto**, a mesma usada pelo programa (veja o [Guia do usuário](https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md#pasta-do-projeto)):
+A biblioteca trabalha sobre um **arquivo `.lau`** e a pasta `fotos/` ao lado dele, os mesmos usados pelo programa (veja o [Guia do usuário](https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md#pasta-do-projeto)):
 
 ```
 meu_laudo/
-├── template.docx      # modelo do Word
-├── context.txt        # variáveis: nome = valor
-├── laudo.md           # textos (um ou mais .md)
-├── fotos/             # fotos; subpastas viram grupos
-└── .laudo/            # legendas (pics.sqlite) e cache de imagens
+├── caso.lau           # textos (.md), variáveis, .json, legendas, template.docx e tabelas.docx
+└── fotos/             # fotos; subpastas viram grupos
 ```
+
+Toda função que pede o projeto aceita o caminho do `.lau` ou o da pasta. Com a pasta, usa-se o único `.lau` que houver nela; se houver mais de um, a função lança `LaudoError`. Os exemplos abaixo usam as duas formas.
 
 O que o pacote exporta:
 
 | Nome | O que é |
 |---|---|
-| `laudo.convert(pasta, saida)` | gera o `.docx` |
+| `laudo.convert(projeto, saida)` | gera o `.docx` |
 | `laudo.compile_document(origem, saida)` | numera as referências de um documento gerado com pós-edição |
-| `laudo.Project(pasta)` | objeto com tudo de um projeto: textos, variáveis, fotos, legendas e geração |
+| `laudo.Project(projeto)` | objeto com tudo de um projeto: textos, variáveis, fotos, legendas e geração |
 | `laudo.captions` | funções para listar fotos e ler/alterar legendas e rótulos |
 | `laudo.Photo`, `laudo.CaptionUpdate` | tipos usados pelas funções de legenda |
 | `laudo.Config` | configuração explícita (pasta de modelos, nome do arquivo gerado) |
@@ -64,7 +63,7 @@ from laudo import Config, Project, convert
 
 config = Config(
     templates_folder="/srv/laudo/modelos",   # modelos compartilhados (uma subpasta por modelo)
-    output_name="laudo-{pasta}",             # nome padrão do arquivo gerado; {pasta} = nome da pasta
+    output_name="laudo-{pasta}",             # nome padrão do arquivo gerado; {pasta} = nome da pasta, {arquivo} = nome do .lau
 )
 
 proj = Project("/srv/casos/123", config=config)
@@ -73,7 +72,7 @@ convert("/srv/casos/123", "/srv/casos/123/laudo.docx", config=config)
 
 | Campo | Padrão | Uso na biblioteca |
 |---|---|---|
-| `templates_folder` | `""` | onde procurar o modelo indicado em `.laudo/.template` (veja [Modelos compartilhados](https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md#modelos-compartilhados)) |
+| `templates_folder` | `""` | onde procurar o modelo compartilhado escolhido para o laudo (veja [Modelos compartilhados](https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md#modelos-compartilhados)) |
 | `output_name` | `"laudo"` | nome do arquivo quando `generate()`/`compile()` são chamados sem caminho de saída |
 
 `Config()` sem argumentos usa os valores padrão. Os demais campos (fonte do editor, agente de IA…) só valem para o programa.
@@ -131,36 +130,49 @@ pdf = para_pdf(laudo.convert("meu_laudo", "meu_laudo/laudo.docx"))
 
 ## A classe `Project`
 
-`Project` reúne as operações de uma pasta de projeto. Lança `LaudoError` se a pasta não existir.
+`Project` reúne as operações de um laudo. O `.lau` não precisa existir: ele é criado na primeira gravação. Lança `LaudoError` se a pasta não existir. `proj.path` é o caminho do `.lau`, e `proj.folder`, o da pasta.
 
 ```python
 from laudo import Config, Project
 
-proj = Project("meu_laudo")                    # preferências do usuário
+proj = Project("meu_laudo/caso.lau")           # preferências do usuário
 proj = Project("meu_laudo", config=Config())   # ignora as preferências (indicado em servidores)
 ```
 
-### Variáveis (`context.txt`)
+### Variáveis
 
 ```python
-proj.variables()                          # {"requisitante": "Delegacia X", ...}
-proj.update_variables(data_pericia="15/10/2026", perito="Fulano")   # altera/inclui algumas
+proj.variables()                          # {"requisitante": "Delegacia X", "cols": 2, ...}
+proj.update_variables(data_pericia="15/10/2026", cols=3)   # altera/inclui algumas
 proj.set_variables({"requisitante": "Delegacia Y"})                 # substitui todas
 ```
 
-Ao gravar, os comentários (`#`) e a ordem das linhas do `context.txt` são mantidos.
+Os valores podem ser `str`, `int`, `float`, `bool`, listas e dicionários (o que cabe em JSON); outros lançam `LaudoError`. Uma variável que já existe mantém o [tipo](https://github.com/renatormc/python-laudo/blob/main/docs/user-guide.md#variáveis) e a descrição se o valor novo servir para ele; senão, o tipo passa a ser o do valor. Datas são texto, `"15/10/2026"`.
 
 ### Textos (`.md`)
 
 ```python
-proj.texts()                    # {"laudo": Path(".../laudo.md"), "exame_local": Path(...)}
+proj.texts()                    # {"laudo": "laudo.md", "exame_local": "exame local.md"}
 proj.read_text("laudo")         # com ou sem ".md"
 proj.write_text("conclusao", "# Conclusão\n\nTexto...")
 ```
 
 `texts()` usa como chave o nome da variável no modelo (espaços viram `_`). Um texto **novo** segue as mesmas regras de nome da janela (nome válido, não repetido, diferente de `pics`); caso contrário, lança `LaudoError`.
 
-Se existir a subpasta `context/`, variáveis e textos são lidos e gravados nela (`proj.context_folder`).
+### Template e tabelas
+
+```python
+proj.set_template("modelos/template.docx")   # copia para o projeto como template.docx
+proj.set_tables("modelos/tabelas.docx")      # idem, tabelas.docx
+```
+
+Os dois ficam no `.lau`. Um `template.docx` solto na pasta só é usado enquanto não houver um dentro do arquivo; por isso, para trocar o template de um projeto existente, use `set_template`. O `proj.template_path()` devolve o caminho de uma cópia temporária, só para leitura.
+
+### Onde ficam
+
+Variáveis, textos, legendas, template e tabelas ficam no `.lau`. Os métodos que gravam variáveis, textos e documentos não retornam nada. Cada gravação substitui o arquivo de uma vez: quem estiver lendo nunca vê um `.lau` pela metade. Gravações feitas ao mesmo tempo por **processos** diferentes no mesmo projeto podem se sobrepor; nesse caso, use uma trava na sua aplicação.
+
+Em projetos antigos, com os arquivos soltos na pasta (ou em `context/`), a leitura continua funcionando; a primeira gravação (inclusive de uma legenda) cria o `<nome da pasta>.lau` com tudo e apaga os arquivos soltos (os que mudaram de formato ficam também no original, em `laudo/antigo/`, dentro do `.lau`).
 
 ### Fotos e legendas
 
@@ -180,6 +192,21 @@ proj.export_captions()           # {"sala": {"caption": ..., "label": ...}, ...}
 
 São atalhos para as funções de [`laudo.captions`](#legendas-das-fotos-laudocaptions), descritas abaixo.
 
+### Fotos dentro do `.lau`
+
+As fotos ficam na pasta `fotos/` ou dentro do próprio `.lau`; as funções de fotos e legendas funcionam igual nos dois casos.
+
+```python
+proj.photos_inside                      # False: na pasta fotos/
+proj.import_photos()                    # move fotos/ para dentro do .lau
+proj.add_photos(["/tmp/sala.jpg"], "local")  # copia fotos para um grupo; nome repetido vira sala_2
+proj.export_photos()                    # move de volta para a pasta fotos/
+```
+
+- `import_photos()` apaga os originais depois de conferir as cópias. Se outro `.lau` usar a pasta `fotos/`, ela é mantida.
+- `export_photos()` renomeia para `fotos-antigas` uma pasta `fotos/` com outras fotos, ou levanta `LaudoError` se outro `.lau` a usar.
+- Com as fotos dentro, `Photo.path` é uma cópia temporária, válida enquanto o processo roda: não a altere (a mudança não vai para o `.lau`).
+
 ### Geração
 
 ```python
@@ -197,7 +224,7 @@ Sem caminho de saída, o arquivo é criado na pasta do projeto com o nome de `ou
 
 ## Legendas das fotos (`laudo.captions`)
 
-Funções independentes, que recebem a pasta do projeto como primeiro argumento:
+Funções independentes, que recebem o projeto (o `.lau` ou a pasta) como primeiro argumento:
 
 ```python
 from laudo import captions
@@ -209,7 +236,7 @@ from laudo import captions
 - O **nome** da foto é o nome do arquivo sem extensão: `fotos/local/sala.jpg` → `"sala"`. É o mesmo nome usado em `image(sala)` e `${sala}`.
 - Onde se pede um nome, também é aceito o nome com extensão (`"sala.jpg"` ou `"fotos/local/sala.jpg"`), desde que a extensão seja a do arquivo.
 - O **grupo** é a subpasta de `fotos/` (`"local"`, `"local/quarto"`), ou `""` para fotos soltas em `fotos/`.
-- As legendas e os rótulos ficam em `.laudo/pics.sqlite`, o mesmo banco usado pelo editor de legendas da janela.
+- As legendas e os rótulos ficam no `.lau`, os mesmos do editor de imagens da janela.
 
 ### `Photo`
 
@@ -279,7 +306,7 @@ Regras:
 - A legenda vira **uma linha só**: quebras de linha e espaços repetidos são trocados por um espaço, e as pontas são aparadas.
 - O rótulo `"Foto"` é gravado como padrão (vazio); assim ele acompanha o rótulo padrão do programa.
 - Informar uma foto sem legenda nem rótulo (`set_caption(pasta, "sala")` ou `{"sala": {}}`) lança `LaudoError`.
-- Se o editor de legendas da janela estiver aberto na mesma pasta, ele não percebe a mudança sozinho: feche e abra o editor de novo para vê-la.
+- Se o editor de imagens da janela estiver aberto na mesma pasta, ele não percebe a mudança sozinho: feche e abra o editor de novo para vê-la.
 
 ## Erros
 
@@ -313,12 +340,12 @@ from laudo import Project
 
 def gerar_laudo(caso: dict, fotos: list[tuple[Path, str]], destino: Path) -> Path:
     destino.mkdir(parents=True, exist_ok=True)
-    shutil.copy("modelos/template.docx", destino / "template.docx")
     (destino / "fotos").mkdir(exist_ok=True)
     for arquivo, _ in fotos:
         shutil.copy(arquivo, destino / "fotos" / arquivo.name)
 
     proj = Project(destino)
+    proj.set_template("modelos/template.docx")
     proj.update_variables(requisitante=caso["requisitante"], data_pericia=caso["data"])
     proj.write_text("laudo", caso["texto"])
     proj.set_captions({arquivo.stem: legenda for arquivo, legenda in fotos})
@@ -420,5 +447,5 @@ Pontos a considerar:
 ## Observações
 
 - A API pública é o que está descrito aqui (`laudo`, `laudo.Project` e `laudo.captions`). Os demais módulos (`laudo.core`, `laudo.db`, `laudo.gui`…) são internos e podem mudar entre versões.
-- Gerar o documento cria miniaturas e cópias reduzidas das fotos em `.laudo/thumbs/`.
-- O `pics.sqlite` é SQLite comum: gravações simultâneas no mesmo projeto esperam umas pelas outras (até 5 s); evite muitos processos alterando as legendas do mesmo caso ao mesmo tempo.
+- Gerar o documento cria miniaturas e cópias reduzidas das fotos numa pasta temporária do processo, apagada quando ele termina. Num servidor que fica no ar por muito tempo, elas ocupam espaço até o processo ser reiniciado.
+- Cada gravação de legenda, texto ou variável regrava o `.lau` inteiro: para alterar muitas legendas, use `set_captions` uma vez, em vez de `set_caption` em laço. Gravações simultâneas dentro do mesmo processo esperam umas pelas outras; entre processos (ex.: vários workers), use uma trava por caso, senão uma pode desfazer a outra.

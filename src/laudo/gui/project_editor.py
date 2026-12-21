@@ -1,58 +1,51 @@
-"""Editor for the project's files: ``context.txt`` as a form and each ``.md`` text in a markdown editor.
+"""Editor for the project's ``.lau`` file: the variables as a form and each ``.md`` text in a markdown editor.
 
-The side list mirrors the folder: files created, renamed or deleted outside the program show up
-automatically (QFileSystemWatcher), and unmodified texts are reloaded when changed on disk.
+The side list mirrors the archive: texts created, renamed or deleted outside the program show up
+automatically (QFileSystemWatcher), and unmodified texts are reloaded when changed on disk. The
+working copy of an AI session (``ai.work_dir``) is watched too and synced with the archive.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QFile, QFileSystemWatcher, QPoint, Qt, Signal
-from PySide6.QtGui import QFont, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut, QTextCursor, QTextDocument
+from PySide6.QtCore import QFile, QFileSystemWatcher, QPoint, QSize, Qt, Signal
+from PySide6.QtGui import QFont, QFontDatabase, QKeySequence, QPalette, QShortcut, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMenu,
     QMessageBox,
     QPlainTextDocumentLayout,
     QPlainTextEdit,
-    QPushButton,
-    QScrollArea,
     QSplitter,
     QStackedWidget,
-    QStyle,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from ..ai import sync_session, work_dir
 from ..config import Config
 from ..errors import LaudoError
+from ..lau_file import CONFLICTS_PREFIX, JSON_SUFFIX, MD_SUFFIX, VARIABLES_JSON, LauFile, ProjectFileError, decode, display_name, lau_path
 from ..project_files import (
-    CONTEXT_TXT,
-    MD_SUFFIX,
-    ProjectFileError,
-    markdown_files,
     markdown_name_error,
-    normalize_name,
-    read_context_txt,
     text_variable,
-    variable_name_error,
-    write_context_txt,
 )
+from ..variables import Variable, parse_variables, render_variables
+from . import theme
 from .markdown_editor import InsertSources, MarkdownEdit, load_pics, load_tables
 from .markdown_highlighter import MarkdownHighlighter
+from .variables_form import VariablesForm
 
 _VARS_ROW = 0
 _HEADER_ROW = 1
 _FIRST_TEXT_ROW = 2
-_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 def _is_dark(widget: QWidget) -> bool:
@@ -80,179 +73,38 @@ def editor_font(config: Config) -> QFont:
     return font
 
 
-def _read_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8", errors="replace")
+def _usage(name: str) -> str:
+    """How the template uses the file ``name``."""
+    variable = text_variable(name)
+    if name.lower().endswith(JSON_SUFFIX):
+        return f"Dados em JSON. No modelo e nos textos: a variável {variable}"
+    return f"No modelo: {{{{p {variable}|markdown }}}}"
 
 
-# ---------------------------------------------------------------- variables form
-class _VarRow(QWidget):
-    changed = Signal()
-    remove_requested = Signal(object)
-
-    def __init__(self, name: str, value: str, parent: QWidget | None = None):
-        super().__init__(parent)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.name_edit = QLineEdit(name)
-        self.name_edit.setPlaceholderText("nome")
-        self.name_edit.setFixedWidth(220)
-        self.name_edit.setFont(_fixed_font())
-        self.value_edit = QLineEdit(value)
-        self.value_edit.setPlaceholderText("valor")
-        remove_btn = QToolButton()
-        remove_btn.setText("✕")
-        remove_btn.setToolTip("Remover variável")
-        remove_btn.setAutoRaise(True)
-        layout.addWidget(self.name_edit)
-        layout.addWidget(self.value_edit, 1)
-        layout.addWidget(remove_btn)
-        self.name_edit.textEdited.connect(lambda _t: self.changed.emit())
-        self.name_edit.editingFinished.connect(self._normalize)
-        self.value_edit.textEdited.connect(lambda _t: self.changed.emit())
-        remove_btn.clicked.connect(lambda: self.remove_requested.emit(self))
-
-    def _normalize(self) -> None:
-        normalized = normalize_name(self.name_edit.text())
-        if normalized != self.name_edit.text():
-            self.name_edit.setText(normalized)
-            self.changed.emit()
-
-    @property
-    def name(self) -> str:
-        return normalize_name(self.name_edit.text())
-
-    @property
-    def value(self) -> str:
-        return self.value_edit.text().strip()
-
-    def set_error(self, error: str | None) -> None:
-        self.name_edit.setStyleSheet("QLineEdit { border: 1px solid #d32f2f; }" if error else "")
-        self.name_edit.setToolTip(error or "")
-
-
-class VariablesForm(QWidget):
-    changed = Signal()
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self._rows: list[_VarRow] = []
-
-        title = QLabel("Variáveis")
-        title.setStyleSheet("font-size: 16px; font-weight: bold;")
-        self.hint = QLabel()
-        self.hint.setWordWrap(True)
-        self.hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-
-        self._rows_widget = QWidget()
-        self._rows_layout = QVBoxLayout(self._rows_widget)
-        self._rows_layout.setContentsMargins(0, 0, 8, 0)
-        self._rows_layout.addStretch(1)
-        self._scroll = QScrollArea()
-        self._scroll.setWidgetResizable(True)
-        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._scroll.setWidget(self._rows_widget)
-
-        add_btn = QPushButton("Adicionar variável")
-        add_btn.setIcon(QIcon.fromTheme("list-add"))
-        add_btn.clicked.connect(lambda: self.add_row(focus=True))
-        self._empty_label = QLabel("Nenhuma variável. Clique em <b>Adicionar variável</b>.")
-
-        layout = QVBoxLayout(self)
-        layout.addWidget(title)
-        layout.addWidget(self.hint)
-        layout.addWidget(self._empty_label)
-        layout.addWidget(self._scroll, 1)
-        bottom = QHBoxLayout()
-        bottom.addWidget(add_btn)
-        bottom.addStretch(1)
-        layout.addLayout(bottom)
-
-    def set_file(self, path: Path) -> None:
-        self.hint.setText(
-            f"Arquivo <code>{path}</code>. Use <code>{{{{ nome }}}}</code> nos textos e no modelo. "
-            "Comentários (linhas com #) do arquivo são mantidos ao salvar."
-        )
-
-    def names(self) -> list[str]:
-        """Valid variable names currently in the form (saved or not)."""
-        return [row.name for row in self._rows if row.name and variable_name_error(row.name) is None]
-
-    def set_variables(self, variables: dict[str, str]) -> None:
-        for row in self._rows:
-            row.deleteLater()
-        self._rows.clear()
-        for name, value in variables.items():
-            self.add_row(name, value, emit=False)
-        self._update_state()
-
-    def add_row(self, name: str = "", value: str = "", *, focus: bool = False, emit: bool = True) -> None:
-        row = _VarRow(name, value)
-        row.changed.connect(self._on_row_changed)
-        row.remove_requested.connect(self._remove_row)
-        self._rows.append(row)
-        self._rows_layout.insertWidget(self._rows_layout.count() - 1, row)
-        self._update_state()
-        if focus:
-            row.name_edit.setFocus()
-            self._scroll.ensureWidgetVisible(row)
-        if emit:
-            self.changed.emit()
-
-    def _remove_row(self, row: _VarRow) -> None:
-        self._rows.remove(row)
-        row.deleteLater()
-        self._update_state()
-        self.changed.emit()
-
-    def _on_row_changed(self) -> None:
-        self._update_state()
-        self.changed.emit()
-
-    def _row_errors(self) -> list[tuple[_VarRow, str | None]]:
-        seen: set[str] = set()
-        result: list[tuple[_VarRow, str | None]] = []
-        for row in self._rows:
-            name = row.name
-            error: str | None
-            if not name and not row.value:
-                error = None  # blank row: ignored on save
-            elif name in seen:
-                error = f"Nome repetido: {name!r}."
-            else:
-                error = variable_name_error(name)
-            seen.add(name)
-            result.append((row, error))
-        return result
-
-    def _update_state(self) -> None:
-        self._empty_label.setVisible(not self._rows)
-        for row, error in self._row_errors():
-            row.set_error(error)
-
-    def variables(self) -> dict[str, str]:
-        """Current variables; raises ProjectFileError (and focuses the field) on invalid names."""
-        for row, error in self._row_errors():
-            if error:
-                row.name_edit.setFocus()
-                self._scroll.ensureWidgetVisible(row)
-                raise ProjectFileError(f"{CONTEXT_TXT}: {error}")
-        return {row.name: row.value for row in self._rows if row.name or row.value}
+def _split_name(name: str, default_suffix: str) -> tuple[str, str]:
+    """``(stem, suffix)`` of a typed file name; ``.md`` and ``.json`` are recognized."""
+    for suffix in (MD_SUFFIX, JSON_SUFFIX):
+        if name.lower().endswith(suffix):
+            return name[: -len(suffix)], suffix
+    return name, default_suffix
 
 
 # ---------------------------------------------------------------- markdown page
 @dataclass
 class _MdEntry:
-    path: Path
+    name: str  # file name in the .lau file, e.g. intro.md
     document: QTextDocument
     highlighter: MarkdownHighlighter
+    saved_text: str  # content last seen in the .lau file
 
 
 class _TextPage(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.title = QLabel()
-        self.title.setStyleSheet("font-size: 16px; font-weight: bold;")
+        theme.set_role(self.title, "title")
         self.hint = QLabel()
+        theme.set_role(self.hint, "muted")
         self.hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.editor = MarkdownEdit()
         self.editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
@@ -260,6 +112,7 @@ class _TextPage(QWidget):
         self._blank.setDocumentLayout(QPlainTextDocumentLayout(self._blank))
         self.set_editor_font(default_editor_font())
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 0, 0, 0)
         layout.addWidget(self.title)
         layout.addWidget(self.hint)
         layout.addWidget(self.editor, 1)
@@ -273,31 +126,32 @@ class _TextPage(QWidget):
         if entry is None:
             self.editor.setDocument(self._blank)
             return
-        self.title.setText(entry.path.name)
-        self.hint.setText(f"No modelo: {{{{p {text_variable(entry.path)}|markdown }}}}")
+        self.title.setText(display_name(entry.name))
+        self.hint.setText(_usage(entry.name))
         self.editor.setDocument(entry.document)
 
 
 # ---------------------------------------------------------------- editor
 class ProjectEditor(QWidget):
-    """Edits ``context.txt`` and the ``.md`` files of a folder; ``save_all()`` writes the modified ones."""
+    """Edits the variables and the ``.md`` texts of a project; ``save_all()`` writes the modified ones."""
 
     dirty_changed = Signal()
     message = Signal(str)
+    notice = Signal(str)  # worth keeping on screen (shown in a dialog)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self._folder: Path | None = None
         self._project: Path | None = None
         self._entries: list[_MdEntry] = []
         self._editor_font = default_editor_font()
         self._vars_dirty = False
-        self._vars_on_disk: dict[str, str] = {}
+        self._vars_on_disk: dict[str, Variable] = {}
         self._watcher = QFileSystemWatcher(self)
-        self._watcher.directoryChanged.connect(lambda _p: self._sync_files())
-        self._watcher.fileChanged.connect(self._on_file_changed)
+        self._watcher.directoryChanged.connect(lambda _p: self._on_disk_changed())
+        self._watcher.fileChanged.connect(lambda _p: self._on_disk_changed())
 
         self.list = QListWidget()
+        self.list.setIconSize(QSize(17, 17))
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._show_context_menu)
@@ -306,15 +160,15 @@ class ProjectEditor(QWidget):
 
         buttons = QHBoxLayout()
         buttons.setSpacing(2)
-        for text, tip, slot in (
-            ("+", "Novo texto .md (Ctrl+N)", self.new_text),
-            ("−", "Excluir texto (Del) — vai para a lixeira", self.delete_text),
-            ("✎", "Renomear texto (F2)", self.rename_text),
+        for icon, tip, slot in (
+            ("plus", "Novo texto (Ctrl+N)", self.new_text),
+            ("trash", "Excluir texto (Del) — vai para a lixeira", self.delete_text),
+            ("pencil", "Renomear texto (F2)", self.rename_text),
         ):
             btn = QToolButton()
-            btn.setText(text)
+            btn.setIcon(theme.icon(icon, theme.colors().muted))
+            theme.set_role(btn, "flat")
             btn.setToolTip(tip)
-            btn.setAutoRaise(True)
             btn.clicked.connect(slot)
             buttons.addWidget(btn)
         buttons.addStretch(1)
@@ -337,6 +191,7 @@ class ProjectEditor(QWidget):
         splitter.addWidget(self.pages)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([220, 700])
+        splitter.setHandleWidth(8)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(splitter)
@@ -352,30 +207,27 @@ class ProjectEditor(QWidget):
         for entry in self._entries:
             entry.document.setDefaultFont(self._editor_font)
 
-    def folder(self) -> Path | None:
-        return self._folder
-
-    def current_path(self) -> Path | None:
-        """The ``.md`` text shown in the editor (None when "Variáveis" is selected)."""
+    def current_text(self) -> str | None:
+        """Name of the ``.md`` text shown in the editor (None when "Variáveis" is selected)."""
         entry = self._current_entry()
-        return entry.path if entry is not None else None
+        return entry.name if entry is not None else None
 
-    def text_paths(self) -> list[Path]:
-        """The ``.md`` texts listed in the editor."""
-        return [e.path for e in self._entries]
+    def text_names(self) -> list[str]:
+        """Names of the files (``.md`` and ``.json``) listed in the editor."""
+        return [e.name for e in self._entries]
 
-    def open_text(self, name: str, line: int | None = None, find: str = "") -> Path:
+    def open_text(self, name: str, line: int | None = None, find: str = "") -> str:
         """Show the text ``name`` (e.g. ``intro.md``), scrolled to ``line`` (1-based) and/or with the
         first occurrence of ``find`` (after that line) selected. Raises LaudoError when not found."""
-        if self._folder is None:
-            raise LaudoError("Nenhuma pasta aberta.")
+        if self._project is None:
+            raise LaudoError("Nenhum laudo aberto.")
         self._sync_files()
-        path = self._folder / Path(name).name
-        if path.suffix.lower() != ".md":
-            path = path.with_suffix(".md")
-        row = self._row_of(path) if path.exists() else None
+        file_name = Path(name).name
+        if not file_name.lower().endswith((MD_SUFFIX, JSON_SUFFIX)):
+            file_name += MD_SUFFIX
+        row = self._row_of(file_name)
         if row is None:
-            names = ", ".join(e.path.name for e in self._entries) or "nenhum"
+            names = ", ".join(self.text_names()) or "nenhum"
             raise LaudoError(f"Texto não encontrado: {name}. Disponíveis: {names}.")
         self.list.setCurrentRow(row)
         editor = self.text_page.editor
@@ -389,40 +241,33 @@ class ProjectEditor(QWidget):
             if found.isNull():
                 found = document.find(find)
             if found.isNull():
-                raise LaudoError(f"Trecho não encontrado em {path.name}: {find!r}")
+                raise LaudoError(f"Trecho não encontrado em {file_name}: {find!r}")
             cursor = found
         editor.setTextCursor(cursor)
         editor.centerCursor()
         editor.setFocus()
-        return path
+        return file_name
 
     def modified_files(self) -> list[str]:
-        names = [CONTEXT_TXT] if self._vars_dirty else []
-        names += [e.path.name for e in self._entries if e.document.isModified()]
+        names = [VARIABLES_JSON] if self._vars_dirty else []
+        names += [e.name for e in self._entries if e.document.isModified()]
         return names
 
     def is_dirty(self) -> bool:
         return bool(self.modified_files())
 
-    def load(self, folder: Path, select: Path | None = None, project: Path | None = None) -> None:
-        """Show the files of ``folder`` (the context folder of ``project``); unsaved changes are discarded."""
-        self.text_page.show_entry(None)
-        for entry in self._entries:
-            entry.document.deleteLater()
-        self._entries = []
-        self._folder = folder
-        self._project = project or (folder.parent if folder.name == "context" else folder)
-        project_dir = self._project
+    def load(self, project: Path, select: str | None = None) -> None:
+        """Show the texts and variables of the ``.lau`` file ``project``; unsaved changes are discarded."""
+        project = lau_path(project)
+        self.close_project()
+        self._project = project
+        self._tidy(LauFile.absorb_old_state)
+        self._tidy(LauFile.close_documents)  # left by a window that did not close properly
         self.text_page.editor.sources = InsertSources(
-            pics=lambda: load_pics(project_dir),
-            tables=lambda: load_tables(project_dir),
+            pics=lambda: load_pics(project),
+            tables=lambda: load_tables(project),
             variables=self.vars_form.names,
         )
-        self.list.blockSignals(True)
-        self.list.clear()
-        self.list.blockSignals(False)
-        self._load_vars()
-        self.vars_form.set_file(folder / CONTEXT_TXT)
         self._sync_files()
         row = _VARS_ROW
         if select is not None:
@@ -433,60 +278,108 @@ class ProjectEditor(QWidget):
         self._on_row_changed(row)
         self.dirty_changed.emit()
 
+    def close_project(self) -> None:
+        """Empty the editor; unsaved changes are discarded."""
+        self._tidy(LauFile.close_documents)
+        self._project = None
+        self.text_page.show_entry(None)
+        for entry in self._entries:
+            entry.document.deleteLater()
+        self._entries = []
+        self.list.blockSignals(True)
+        self.list.clear()
+        self.list.blockSignals(False)
+        self._set_vars({})
+        watched = self._watcher.files() + self._watcher.directories()
+        if watched:
+            self._watcher.removePaths(watched)
+        self.dirty_changed.emit()
+
+    def _tidy(self, action: Callable[[LauFile], None]) -> None:
+        """Housekeeping, which must not keep a laudo from opening or closing."""
+        if self._project is None or not self._project.is_file():
+            return
+        try:
+            action(LauFile(self._project))
+        except (LaudoError, OSError) as e:
+            self.message.emit(str(e))
+
     def reload_from_disk(self, discard: bool = False) -> None:
         """Sync with the files on disk now; ``discard`` drops unsaved edits so they are reloaded too."""
-        if self._folder is None:
+        if self._project is None:
             return
         if discard:
             for entry in self._entries:
-                entry.document.setModified(False)
-            self._vars_dirty = False
-            self._load_vars()
+                if entry.document.isModified():
+                    entry.document.setPlainText(entry.saved_text)
+                    entry.document.setModified(False)
+            self._set_vars(self._vars_on_disk)
         self._sync_files()
         self._refresh_labels()
         self.dirty_changed.emit()
 
-    def _load_vars(self) -> None:
-        assert self._folder is not None
-        self._vars_on_disk = read_context_txt(self._folder)
-        self.vars_form.set_variables(self._vars_on_disk)
+    def _set_vars(self, variables: dict[str, Variable]) -> None:
+        self._vars_on_disk = variables
+        self.vars_form.set_variables(variables)
         self._vars_dirty = False
 
-    def save_all(self) -> list[Path]:
-        """Write every modified file; raises ProjectFileError for invalid variable names."""
-        if self._folder is None:
+    def save_all(self) -> list[str]:
+        """Write everything modified and return the names; raises ProjectFileError for invalid
+        variable names (nothing is written) and unreadable archives."""
+        if self._project is None:
             return []
-        saved: list[Path] = []
+        if self.is_dirty():
+            self._require_file()
+        changes: dict[str, str | bytes | None] = {}
+        variables: dict[str, Variable] | None = None
         if self._vars_dirty:
             variables = self.vars_form.variables()
-            saved.append(write_context_txt(self._folder, variables))
-            self._vars_on_disk = read_context_txt(self._folder)
+            changes[VARIABLES_JSON] = render_variables(variables)
+        modified = [e for e in self._entries if e.document.isModified()]
+        changes.update({e.name: e.document.toPlainText() for e in modified})
+        if changes:
+            self._write(changes)
+        if variables is not None:
+            self._vars_on_disk = variables
             self._vars_dirty = False
-        for entry in self._entries:
-            if entry.document.isModified():
-                entry.path.write_text(entry.document.toPlainText(), encoding="utf-8")
-                entry.document.setModified(False)
-                saved.append(entry.path)
+        for entry in modified:
+            entry.saved_text = entry.document.toPlainText()
+            entry.document.setModified(False)
         self._watch()
         self._refresh_labels()
         self.dirty_changed.emit()
-        return saved
+        return list(changes)
+
+    def _write(self, changes: dict[str, str | bytes | None]) -> None:
+        """Update the ``.lau`` file (and the copy of a running AI session)."""
+        assert self._project is not None
+        self._require_file()
+        LauFile(self._project).update(changes)
+        self._sync_session()
+
+    def _require_file(self) -> None:
+        """Writing after the file was moved would create another one, without captions and template."""
+        if self._project is not None and not self._project.is_file():
+            raise ProjectFileError(
+                f"O arquivo {self._project} não existe mais. Se ele foi movido ou renomeado, volte-o ao lugar "
+                "para salvar as alterações, ou abra-o no novo local."
+            )
 
     def _on_vars_changed(self) -> None:
         self._vars_dirty = True
         self._refresh_labels()
         self.dirty_changed.emit()
 
-    def _make_entry(self, path: Path) -> _MdEntry:
+    def _make_entry(self, name: str, text: str) -> _MdEntry:
         document = QTextDocument(self)
         document.setDocumentLayout(QPlainTextDocumentLayout(document))
         document.setDefaultFont(self._editor_font)
-        document.setPlainText(_read_text(path))
+        document.setPlainText(text)
         document.setModified(False)
         highlighter = MarkdownHighlighter(document, dark=_is_dark(self))
         # Not contentsChanged: the highlighter's re-coloring also emits it.
         document.modificationChanged.connect(self._on_modification_changed)
-        return _MdEntry(path, document, highlighter)
+        return _MdEntry(name, document, highlighter, text)
 
     def _on_modification_changed(self, _modified: bool) -> None:
         self._refresh_labels()
@@ -494,81 +387,104 @@ class ProjectEditor(QWidget):
 
     # ------------------------------------------------------------ disk sync
     def _watch(self) -> None:
-        if self._folder is None:
+        if self._project is None:
             return
-        wanted = {str(self._folder)} | {str(e.path) for e in self._entries if e.path.is_file()}
-        ctx = self._folder / CONTEXT_TXT
-        if ctx.is_file():
-            wanted.add(str(ctx))
+        store = LauFile(self._project)
+        candidates = [store.folder, store.path]
+        for copies in (work_dir(self._project), store.documents_dir):
+            if copies.is_dir():
+                candidates += [copies, *(p for p in copies.iterdir() if p.suffix in (".md", ".txt", ".json", ".docx"))]
+        wanted = {str(p) for p in candidates if p.exists()}
         current = set(self._watcher.files()) | set(self._watcher.directories())
         if current - wanted:
             self._watcher.removePaths(sorted(current - wanted))
         if wanted - current:
             self._watcher.addPaths(sorted(wanted - current))
 
-    def _sync_files(self) -> None:
-        """Match the entries with the ``.md`` files on disk (modified ones are kept)."""
-        if self._folder is None:
+    def _on_disk_changed(self) -> None:
+        try:
+            self._sync_files()
+        except (LaudoError, OSError) as e:
+            self.message.emit(str(e))
+            self._watch()  # a replaced file drops out of the watcher
+
+    def _sync_session(self) -> None:
+        assert self._project is not None
+        conflicts = sync_session(self._project)
+        if conflicts:
+            self.notice.emit(
+                f"{', '.join(map(display_name, conflicts))}: alterado ao mesmo tempo pela IA e fora dela. Ficou a versão da IA; "
+                f"a outra está dentro do {self._project.name}, em {CONFLICTS_PREFIX}."
+            )
+
+    def _sync_documents(self) -> None:
+        """Take what was saved in Word (template.docx, tabelas.docx) into the ``.lau`` file."""
+        assert self._project is not None
+        try:
+            result = LauFile(self._project).sync_documents()
+        except (ProjectFileError, OSError) as e:
+            self.message.emit(str(e))  # e.g. locked by Word; must not hold back the texts
             return
-        on_disk = {p.resolve(): p for p in markdown_files(self._folder)}
+        if result.updated:
+            self.message.emit(f"{', '.join(result.updated)}: alterações guardadas no {self._project.name}.")
+        if result.conflicts:
+            self.notice.emit(
+                f"{', '.join(result.conflicts)}: alterado também dentro do {self._project.name}. Ficou a versão editada; "
+                f"a outra está dentro dele, em {CONFLICTS_PREFIX}."
+            )
+
+    def _sync_files(self) -> None:
+        """Match the entries and variables with the ``.lau`` file (modified ones are kept)."""
+        if self._project is None:
+            return
+        self._require_file()
+        self._sync_session()
+        self._sync_documents()
+        on_disk = {n: decode(data, errors="replace") for n, data in LauFile(self._project).read_all().items()}
+        variables = parse_variables(on_disk.pop(VARIABLES_JSON, ""))
         kept: list[_MdEntry] = []
         changed = False
         for entry in self._entries:
-            if entry.path.resolve() in on_disk or entry.document.isModified():
+            if entry.name in on_disk or entry.document.isModified():
                 kept.append(entry)
             else:
                 if self.text_page.editor.document() is entry.document:
                     self.text_page.show_entry(None)
                 entry.document.deleteLater()
                 changed = True
-        known = {e.path.resolve() for e in kept}
-        for key, path in on_disk.items():
-            if key not in known:
-                kept.append(self._make_entry(path))
+        known = {e.name for e in kept}
+        for name, text in on_disk.items():
+            if name not in known:
+                kept.append(self._make_entry(name, text))
                 changed = True
-        kept.sort(key=lambda e: e.path.name.lower())
+        kept.sort(key=lambda e: e.name.lower())
         self._entries = kept
         for entry in kept:
-            self._reload_if_changed(entry)
+            if entry.name in on_disk:
+                self._reload_if_changed(entry, on_disk[entry.name])
         if changed or self.list.count() == 0:
             self._rebuild_list()
-        if read_context_txt(self._folder) != self._vars_on_disk and not self._vars_dirty:
-            self._load_vars()
+        if variables != self._vars_on_disk:
+            if not self._vars_dirty:
+                self._set_vars(variables)
+            else:
+                self._vars_on_disk = variables  # warn only once
+                self.message.emit("As variáveis foram alteradas fora do laudo; ao salvar, valem as do formulário.")
         self._watch()
 
-    def _on_file_changed(self, path_str: str) -> None:
-        if self._folder is None:
+    def _reload_if_changed(self, entry: _MdEntry, text: str) -> None:
+        """Reload an unmodified text that changed on disk; warn when it has unsaved edits."""
+        if text == entry.saved_text:
             return
-        path = Path(path_str)
-        if path.name == CONTEXT_TXT:
-            if read_context_txt(self._folder) != self._vars_on_disk:
-                if self._vars_dirty:
-                    self.message.emit(f"{CONTEXT_TXT} foi alterado fora do laudo; ao salvar, o formulário o substituirá.")
-                else:
-                    self._load_vars()
-            self._watch()
-            return
-        entry = next((e for e in self._entries if e.path == path), None)
-        if entry is None or not path.is_file():
-            self._sync_files()
-            return
-        self._reload_if_changed(entry)
-        self._watch()  # editors that replace the file drop it from the watcher
-
-    def _reload_if_changed(self, entry: _MdEntry) -> None:
-        """Reload an unmodified text whose file changed on disk; warn when it has unsaved edits."""
-        if not entry.path.is_file():
-            return
-        text = _read_text(entry.path)
+        entry.saved_text = text
         if text == entry.document.toPlainText():
             return
-        name = entry.path.name
         if entry.document.isModified():
-            self.message.emit(f"{name} foi alterado fora do laudo; ao salvar, a versão do editor o substituirá.")
+            self.message.emit(f"{display_name(entry.name)} foi alterado fora do laudo; ao salvar, a versão do editor o substituirá.")
         else:
             entry.document.setPlainText(text)
             entry.document.setModified(False)
-            self.message.emit(f"{name} recarregado (alterado fora do laudo).")
+            self.message.emit(f"{display_name(entry.name)} recarregado (alterado fora do laudo).")
 
     # ------------------------------------------------------------ list
     def _rebuild_list(self) -> None:
@@ -576,30 +492,27 @@ class ProjectEditor(QWidget):
         current_row = self.list.currentRow()
         self.list.blockSignals(True)
         self.list.clear()
-        vars_item = QListWidgetItem(QIcon.fromTheme("format-text-code"), "Variáveis")
-        font = vars_item.font()
-        font.setBold(True)
-        vars_item.setFont(font)
+        vars_item = QListWidgetItem(theme.icon("vars", theme.colors().muted), "Variáveis")
         self.list.addItem(vars_item)
-        header = QListWidgetItem("TEXTOS (.md)")
+        header = QListWidgetItem("TEXTOS")
         header.setFlags(Qt.ItemFlag.NoItemFlags)
         small = header.font()
         small.setPointSizeF(max(small.pointSizeF() * 0.85, 6))
         small.setBold(True)
+        small.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.6)
         header.setFont(small)
         self.list.addItem(header)
-        file_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+        file_icon = theme.icon("text", theme.colors().muted)
         for entry in self._entries:
-            item = QListWidgetItem(file_icon, entry.path.name)
-            item.setData(_PATH_ROLE, str(entry.path))
-            item.setToolTip(f"{entry.path}\nNo modelo: {{{{p {text_variable(entry.path)}|markdown }}}}")
+            item = QListWidgetItem(file_icon, display_name(entry.name))
+            item.setToolTip(_usage(entry.name))
             self.list.addItem(item)
         if not self._entries:
-            empty = QListWidgetItem("nenhum arquivo .md — clique em +")
+            empty = QListWidgetItem("nenhum texto — clique em +")
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             self.list.addItem(empty)
         self._refresh_labels()
-        row = self._row_of(current.path) if current is not None else None
+        row = self._row_of(current.name) if current is not None else None
         if row is None:
             row = current_row if current_row in (_VARS_ROW,) else _VARS_ROW
         self.list.setCurrentRow(row)
@@ -613,11 +526,11 @@ class ProjectEditor(QWidget):
         for i, entry in enumerate(self._entries):
             item = self.list.item(_FIRST_TEXT_ROW + i)
             if item is not None:
-                item.setText(entry.path.name + (" *" if entry.document.isModified() else ""))
+                item.setText(display_name(entry.name) + (" *" if entry.document.isModified() else ""))
 
-    def _row_of(self, path: Path) -> int | None:
+    def _row_of(self, name: str) -> int | None:
         for i, entry in enumerate(self._entries):
-            if entry.path.resolve() == path.resolve():
+            if entry.name == name:
                 return _FIRST_TEXT_ROW + i
         return None
 
@@ -643,90 +556,103 @@ class ProjectEditor(QWidget):
             menu.addAction("Excluir", self.delete_text)
         menu.exec(self.list.mapToGlobal(pos))
 
-    def _ask_stem(self, title: str, current: _MdEntry | None = None) -> str | None:
-        assert self._folder is not None
-        stem = current.path.stem if current is not None else ""
+    def _ask_name(self, title: str, current: str | None = None) -> str | None:
+        """Ask for a file name; ``current`` is the one being renamed (which keeps its extension)."""
+        stem, suffix = _split_name(current or "", MD_SUFFIX)
         while True:
             text, ok = QInputDialog.getText(
-                self, title, "Nome do arquivo (sem .md); espaços viram _ na variável usada no modelo:", text=stem
+                self, title, "Nome (espaços viram _ na variável usada no modelo):", text=stem
             )
             if not ok:
                 return None
-            stem = text.strip()
-            if stem.lower().endswith(MD_SUFFIX):
-                stem = stem[: -len(MD_SUFFIX)]
-            if current is not None and stem == current.path.stem:
+            stem, typed_suffix = _split_name(text.strip(), suffix)
+            if current is None:
+                suffix = typed_suffix
+            if f"{stem}{suffix}" == current:
                 return None
-            error = markdown_name_error(self._folder, stem, current.path if current is not None else None)
+            error = markdown_name_error(self.text_names(), stem, current, suffix)
             if error is None:
-                return stem
+                return f"{stem}{suffix}"
             QMessageBox.warning(self, title, error)
 
     def new_text(self) -> None:
-        if self._folder is None:
+        if self._project is None:
             return
-        stem = self._ask_stem("Novo texto")
-        if stem is None:
+        name = self._ask_name("Novo texto")
+        if name is None:
             return
-        path = self._folder / f"{stem}{MD_SUFFIX}"
         try:
-            path.write_text("", encoding="utf-8")
-        except OSError as e:
+            self._write({name: "{}\n" if name.endswith(JSON_SUFFIX) else ""})
+            self._sync_files()
+        except (LaudoError, OSError) as e:
             QMessageBox.critical(self, "Novo texto", str(e))
             return
-        self._sync_files()
-        row = self._row_of(path)
+        row = self._row_of(name)
         if row is not None:
             self.list.setCurrentRow(row)
         self.text_page.editor.setFocus()
 
     def rename_text(self) -> None:
         entry = self._current_entry()
-        if entry is None or self._folder is None:
+        if entry is None or self._project is None:
             return
-        stem = self._ask_stem("Renomear texto", entry)
-        if stem is None:
+        target = self._ask_name("Renomear texto", entry.name)
+        if target is None:
             return
-        target = self._folder / f"{stem}{MD_SUFFIX}"
         try:
-            if entry.path.exists():
-                entry.path.rename(target)
-        except OSError as e:
+            content = LauFile(self._project).read_all().get(entry.name)
+            if content is not None:
+                self._write({entry.name: None, target: content})
+        except (LaudoError, OSError) as e:
             QMessageBox.critical(self, "Renomear texto", str(e))
             return
-        entry.path = target
-        self._entries.sort(key=lambda e: e.path.name.lower())
+        entry.name = target
+        self._entries.sort(key=lambda e: e.name.lower())
         self._rebuild_list()
         self.list.setCurrentRow(self._row_of(target) or _VARS_ROW)
         self._watch()
         self.message.emit(
-            f"Renomeado para {target.name}. No modelo, use {{{{p {text_variable(target)}|markdown }}}}."
+            f"Renomeado para {display_name(target)}. {_usage(target)}"
         )
 
     def delete_text(self) -> None:
         entry = self._current_entry()
-        if entry is None:
+        if entry is None or self._project is None:
             return
         answer = QMessageBox.question(
-            self, "Excluir texto", f"Mover o arquivo {entry.path.name} para a lixeira?"
+            self, "Excluir texto", f"Mover {display_name(entry.name)!r} para a lixeira?"
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        if entry.path.exists() and not QFile.moveToTrash(str(entry.path)):
-            answer = QMessageBox.question(
-                self, "Excluir texto",
-                f"Não foi possível mover {entry.path.name} para a lixeira. Apagar definitivamente?",
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-            try:
-                entry.path.unlink()
-            except OSError as e:
-                QMessageBox.critical(self, "Excluir texto", str(e))
-                return
+        try:
+            content = LauFile(self._project).read_all().get(entry.name)
+            if content is not None:
+                if not self._copy_to_trash(entry.name, content):
+                    answer = QMessageBox.question(
+                        self, "Excluir texto",
+                        f"Não foi possível mover {display_name(entry.name)!r} para a lixeira. Apagar definitivamente?",
+                    )
+                    if answer != QMessageBox.StandardButton.Yes:
+                        return
+                self._write({entry.name: None})
+        except (LaudoError, OSError) as e:
+            QMessageBox.critical(self, "Excluir texto", str(e))
+            return
         entry.document.setModified(False)  # lets _sync_files drop it
-        self._sync_files()
+        self._on_disk_changed()
         self.dirty_changed.emit()
+
+    def _copy_to_trash(self, name: str, content: bytes) -> bool:
+        """Send a copy of a text of the ``.lau`` file to the system trash, from where it can be recovered."""
+        assert self._project is not None
+        store = LauFile(self._project)
+        path = store.state_dir() / "excluidos" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        moved = QFile.moveToTrash(str(path))
+        path.unlink(missing_ok=True)
+        store.prune_workspace()
+        return bool(moved)
 
     def select_variables(self) -> None:
         self.list.setCurrentRow(_VARS_ROW)
