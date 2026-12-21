@@ -1,5 +1,4 @@
 import os
-import subprocess
 import sys
 import json
 import zipfile
@@ -142,26 +141,12 @@ def test_save_project_as_model(tmp_path: Path):
         save_project_as_model(project, "../fora")
 
 
-def test_cli_init_copies_model_files(tmp_path: Path):
+def test_copy_model_files(tmp_path: Path):
     _setup_models(tmp_path)
-    project = tmp_path / "caso"
-    project.mkdir()
-    result = subprocess.run(
-        [sys.executable, "-m", "laudo", "init", "local", "--dir", str(project)],
-        capture_output=True, text=True,
-    )
-    assert result.returncode == 0, result.stderr
+    project = tmp_path / "caso.lau"
+    LauFile(project).create()
+    copy_model_to_project("local", project)
     assert LauFile(project).read_text("laudo.md") == "texto do modelo"
-    assert read_template_name(project) == "local"
-
-
-def test_cli_gui_missing_path(tmp_path: Path):
-    result = subprocess.run(
-        [sys.executable, "-m", "laudo", "gui", str(tmp_path / "nada")],
-        capture_output=True, text=True,
-    )
-    assert result.returncode == 1
-    assert "não encontrado" in result.stderr
 
 
 @pytest.fixture
@@ -644,4 +629,19 @@ def test_gui_open_folder(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) 
         assert opened == [tmp_path]
     finally:
         window.agent_api.stop()
+        window.close()
+
+
+def test_missing_path_is_reported(qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda _parent, _title, text: shown.append(text))
+    window = MainWindow(tmp_path / "nada.lau")
+    try:
+        assert "não encontrado" in shown[0] and window._project_path is None
+        assert not list(tmp_path.iterdir())
+    finally:
         window.close()

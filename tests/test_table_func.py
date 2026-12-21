@@ -8,7 +8,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from lxml import etree
 
-from laudo import convert
+from laudo.core import gen_laudo
 from laudo.lau_file import LauFile
 from laudo.core import _replace_pos_vars
 from laudo.errors import TableNotFoundError
@@ -56,7 +56,7 @@ def _tables_text(path: Path) -> list[list[list[str]]]:
 
 def test_tabela_copies_only_the_titled_table(tables_project: Path):
     _write_template(tables_project, "Antes", '{{p tabela("Valores") }}', "Depois")
-    out = convert(tables_project, tables_project / "laudo.docx")
+    out = gen_laudo(tables_project, tables_project / "laudo.docx")
 
     assert _tables_text(out) == [[["Item", "Valor"], ["A", "10"]]]
     texts = [p.text for p in Document(str(out)).paragraphs]
@@ -67,7 +67,7 @@ def test_tabela_copies_only_the_titled_table(tables_project: Path):
 
 def test_tabela_title_is_case_and_space_insensitive(tables_project: Path):
     _write_template(tables_project, '{{p tabela("  pessoas   ENVOLVIDAS ") }}')
-    out = convert(tables_project, tables_project / "laudo.docx")
+    out = gen_laudo(tables_project, tables_project / "laudo.docx")
     assert _tables_text(out) == [[["Nome"], ["Fulano"]]]
 
 
@@ -76,7 +76,7 @@ def test_table_macro_in_markdown(tables_project: Path, macro: str):
     md = f"Veja:\n\n{macro}(Valores)\n\nimage(logo)\n\n{macro}(Pessoas envolvidas)\n\nFim."
     LauFile(tables_project).update({"intro.md": md})
     _write_template(tables_project, "{{p intro|markdown }}")
-    out = convert(tables_project, tables_project / "laudo.docx")
+    out = gen_laudo(tables_project, tables_project / "laudo.docx")
     tables = _tables_text(out)
     assert [["Item", "Valor"], ["A", "10"]] in tables
     assert [["Nome"], ["Fulano"]] in tables
@@ -86,7 +86,7 @@ def test_table_macro_in_markdown(tables_project: Path, macro: str):
 
 def test_table_global_in_template(tables_project: Path):
     _write_template(tables_project, '{{p table("Valores") }}')
-    out = convert(tables_project, tables_project / "laudo.docx")
+    out = gen_laudo(tables_project, tables_project / "laudo.docx")
     assert _tables_text(out) == [[["Item", "Valor"], ["A", "10"]]]
 
 
@@ -100,13 +100,13 @@ def test_replace_pos_vars_table():
 def test_tabela_unknown_title_lists_available(tables_project: Path):
     _write_template(tables_project, '{{p tabela("Inexistente") }}')
     with pytest.raises(TableNotFoundError, match="Valores, Pessoas envolvidas"):
-        convert(tables_project, tables_project / "laudo.docx")
+        gen_laudo(tables_project, tables_project / "laudo.docx")
 
 
 def test_tabela_without_file(sample_project: Path):
     _write_template(sample_project, '{{p tabela("Valores") }}')
     with pytest.raises(TableNotFoundError, match="tabelas.docx não encontrado"):
-        convert(sample_project, sample_project / "laudo.docx")
+        gen_laudo(sample_project, sample_project / "laudo.docx")
 
 
 def test_tabela_duplicate_titles(sample_project: Path):
@@ -116,7 +116,7 @@ def test_tabela_duplicate_titles(sample_project: Path):
     _save(doc, sample_project, "tabelas.docx")
     _write_template(sample_project, '{{p tabela("X") }}')
     with pytest.raises(TableNotFoundError, match="mais de uma tabela"):
-        convert(sample_project, sample_project / "laudo.docx")
+        gen_laudo(sample_project, sample_project / "laudo.docx")
 
 
 def _body_layout(path: Path) -> list[str]:
@@ -128,7 +128,7 @@ def _body_layout(path: Path) -> list[str]:
 def test_table_has_blank_line_before_and_after(tables_project: Path):
     LauFile(tables_project).update({"intro.md": "Texto acima.\n\ntable(Valores)\n\nTexto abaixo."})
     _write_template(tables_project, "{{p intro|markdown }}")
-    out = convert(tables_project, tables_project / "laudo.docx")
+    out = gen_laudo(tables_project, tables_project / "laudo.docx")
     layout = _body_layout(out)
     i = layout.index("TABLE")
     assert layout[i - 2 : i + 3] == ["Texto acima.", "", "TABLE", "", "Texto abaixo."]
@@ -136,7 +136,7 @@ def test_table_has_blank_line_before_and_after(tables_project: Path):
 
 def test_table_space_false(tables_project: Path):
     _write_template(tables_project, "Antes", '{{p table("Valores", space=False) }}', "Depois")
-    out = convert(tables_project, tables_project / "laudo.docx")
+    out = gen_laudo(tables_project, tables_project / "laudo.docx")
     assert _body_layout(out) == ["Antes", "TABLE", "Depois"]
 
 
@@ -183,5 +183,5 @@ def test_created_tables_file_works_with_table_macro(sample_project: Path):
     create_tables_file(sample_project / "tabelas.docx", None)  # loose: used while not in context.zip
     LauFile(sample_project).update({"intro.md": "Veja:\n\ntable(Exemplo)\n"})
     _write_template(sample_project, "{{p intro|markdown }}")
-    out = convert(sample_project, sample_project / "laudo.docx")
+    out = gen_laudo(sample_project, sample_project / "laudo.docx")
     assert _tables_text(out) == [[["Coluna 1", "Coluna 2"], ["valor", "valor"]]]

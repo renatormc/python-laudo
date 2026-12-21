@@ -31,7 +31,8 @@ class Config:
     editor_font: str = ""
     editor_font_size: int = 0
     theme: str = THEME_SYSTEM  # look of the windows, one of THEMES
-    # AI agent used by "Agente de IA" / ``laudo ai``: a preset name (see ai.AI_PRESETS)...
+    check_updates: bool = True  # look for a new release when the window opens (updates.py)
+    # AI agent used by "Agente de IA": a preset name (see ai.AI_PRESETS)...
     ai_tool: str = "claude"
     # ...or a full command line, with {prompt} where the prompt goes (overrides ai_tool).
     ai_command: str = ""
@@ -62,7 +63,7 @@ def validate_theme(theme: str) -> None:
 
 
 def parse_value(key: str, value: object) -> str | bool | int:
-    """Coerce a raw value (from JSON or the command line) to the field's type."""
+    """Coerce a raw value to the field's type."""
     if key in _BOOL_KEYS:
         if isinstance(value, bool):
             return value

@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from pathlib import Path
 
@@ -16,7 +17,6 @@ from laudo.ai import (
     command_template,
     has_backup,
     restore_backup,
-    run_session_here,
     sync_session,
     prepare_session,
     work_dir,
@@ -24,8 +24,16 @@ from laudo.ai import (
     target_files,
 )
 from laudo.config import Config
-from laudo.lau_file import CONFLICTS_PREFIX, LauFile
+from laudo.lau_file import CONFLICTS_PREFIX, LauFile, project_dir
 from laudo.errors import LaudoError
+
+def _run_session(project: Path, files: list[Path] | None, *, config: Config) -> int:
+    """What the window does, without the terminal."""
+    command = prepare_session(project, files, config=config)
+    code = subprocess.run(command, cwd=project_dir(project.resolve())).returncode
+    sync_session(project)
+    return code
+
 
 TEXT = """\
 [[exame]]
@@ -129,7 +137,7 @@ def test_build_command() -> None:
 
 
 def test_session_prose_edit_is_kept_and_can_be_undone(project: Path, tmp_path: Path) -> None:
-    assert run_session_here(project, [Path("laudo.md")], config=_agent(tmp_path, "prose")) == 0
+    assert _run_session(project, [Path("laudo.md")], config=_agent(tmp_path, "prose")) == 0
     assert instructions_file(project).is_file()
     end_session(project)
     assert not (project / ".laudo").exists()  # the backup is in the .lau file
@@ -145,7 +153,7 @@ def test_session_prose_edit_is_kept_and_can_be_undone(project: Path, tmp_path: P
 
 
 def test_session_reports_broken_markup(project: Path, tmp_path: Path) -> None:
-    run_session_here(project, None, config=_agent(tmp_path, "breaks"))
+    _run_session(project, None, config=_agent(tmp_path, "breaks"))
     result = check_session(project)
     assert "laudo: removido: referência ${sala}" in result.problems
     assert "laudo: removido: macro image(sala)" in result.problems
@@ -153,12 +161,12 @@ def test_session_reports_broken_markup(project: Path, tmp_path: Path) -> None:
 
 
 def test_session_reports_files_out_of_scope(project: Path, tmp_path: Path) -> None:
-    run_session_here(project, [Path("laudo.md")], config=_agent(tmp_path, "other"))
+    _run_session(project, [Path("laudo.md")], config=_agent(tmp_path, "other"))
     assert check_session(project).problems == ["outro: alterado, mas não fazia parte da sessão"]
 
 
 def test_session_without_changes(project: Path, tmp_path: Path) -> None:
-    run_session_here(project, None, config=_agent(tmp_path, "noop"))
+    _run_session(project, None, config=_agent(tmp_path, "noop"))
     result = check_session(project)
     assert result.changed == [] and "Nenhum" in result.summary()
 
@@ -211,7 +219,7 @@ def test_session_in_older_project_packs_on_first_change(tmp_path: Path) -> None:
     project = tmp_path / "antigo"
     project.mkdir()
     (project / "laudo.md").write_text(TEXT, encoding="utf-8")
-    run_session_here(project, None, config=_agent(tmp_path, "prose"))
+    _run_session(project, None, config=_agent(tmp_path, "prose"))
     assert check_session(project).changed == ["laudo.md"]
     assert "encontrava-se" in (LauFile(project).read_text("laudo.md") or "")
     assert not (project / "laudo.md").exists()

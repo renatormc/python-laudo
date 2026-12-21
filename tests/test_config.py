@@ -1,5 +1,3 @@
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -74,22 +72,6 @@ def test_templates_folder_from_config(tmp_path: Path):
     assert get_template("template", work) == templates / "pericia" / "template.docx"
 
 
-def test_cli_config_set_and_gen_uses_output_name(sample_project: Path):
-    run = lambda *args: subprocess.run(  # noqa: E731
-        [sys.executable, "-m", "laudo", *args], capture_output=True, text=True, cwd=str(sample_project)
-    )
-    result = run("config", "output_name", "{pasta}-laudo")
-    assert result.returncode == 0, result.stderr
-    assert load_config().output_name == "{pasta}-laudo"
-
-    result = run("gen")
-    assert result.returncode == 0, result.stderr
-    assert (sample_project / "project-laudo.docx").is_file()
-
-    listing = run("config")
-    assert "output_name = {pasta}-laudo" in listing.stdout
-
-
 def test_open_after_gen_roundtrip():
     assert load_config().open_after_gen is False
     save_config(Config(open_after_gen=True))
@@ -110,31 +92,6 @@ def test_parse_bool_invalid():
         parse_value("open_after_gen", "talvez")
 
 
-def test_cli_config_bool(sample_project: Path):
-    result = subprocess.run(
-        [sys.executable, "-m", "laudo", "config", "open_after_gen", "sim"],
-        capture_output=True, text=True, cwd=str(sample_project),
-    )
-    assert result.returncode == 0, result.stderr
-    assert load_config().open_after_gen is True
-
-
-def test_cli_gen_opens_file_when_enabled(sample_project: Path, monkeypatch: pytest.MonkeyPatch):
-    from laudo import __main__ as cli
-    from laudo import opener
-
-    monkeypatch.chdir(sample_project)  # _cmd_gen chdirs; restore cwd afterwards
-    opened: list[Path] = []
-    monkeypatch.setattr(opener, "open_file", opened.append)
-    save_config(Config(open_after_gen=True))
-
-    cli._cmd_gen(sample_project, None, False, None, None, False)
-    assert opened == [sample_project / "laudo.docx"]
-
-    cli._cmd_gen(sample_project, None, False, None, None, False, no_open=True)
-    assert len(opened) == 1
-
-
 def test_theme_config():
     from laudo.config import parse_value
 
@@ -146,7 +103,7 @@ def test_theme_config():
         save_config(Config(theme="azul"))
 
 
-def test_editor_font_config_and_validation(sample_project: Path):
+def test_editor_font_config_and_validation():
     from laudo.config import parse_value
 
     assert parse_value("editor_font_size", "14") == 14
@@ -159,10 +116,6 @@ def test_editor_font_config_and_validation(sample_project: Path):
     with pytest.raises(LaudoError):
         save_config(Config(editor_font_size=100))
 
-    run = lambda *args: subprocess.run(  # noqa: E731
-        [sys.executable, "-m", "laudo", *args], capture_output=True, text=True, cwd=str(sample_project)
-    )
-    assert run("config", "editor_font", "Georgia").returncode == 0
-    assert run("config", "editor_font_size", "15").returncode == 0
+    save_config(Config(editor_font="Georgia", editor_font_size=15))
     cfg = load_config()
     assert cfg.editor_font == "Georgia" and cfg.editor_font_size == 15

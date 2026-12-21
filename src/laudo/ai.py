@@ -5,12 +5,12 @@ laudo syntax — sections, ``image(...)``/``image_group(...)``/``table(...)`` li
 references, Jinja tags — the texts it may edit, the available pictures and an optional first
 request) and returns the command line of the tool's own interactive interface, with a short ASCII
 first prompt telling it to read that file. The GUI runs it in its embedded terminal
-(``gui/terminal_widget.py``), ``laudo ai`` in the current one, always in the project folder. The user then talks to the agent as usual.
+(``gui/terminal_widget.py``), in the project folder. The user then
+talks to the agent as usual.
 
 The texts live inside the ``.lau`` file, which agents cannot edit, so the session works on a copy in
 ``work_dir()``. ``sync_session`` carries changes both ways between that copy and
-the ``.lau`` file; it runs while the agent works (GUI: on every change on disk; ``laudo ai``: every
-second) and before each check or undo.
+the ``.lau`` file; it runs while the agent works (on every change on disk) and before each check or undo.
 
 ``end_session`` removes the copy.
 
@@ -24,14 +24,13 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import db
 from .config import Config, load_config
-from .lau_file import CONFLICTS_PREFIX, LauFile, decode, digest, display_name, is_context_name, project_dir, read_loose
+from .lau_file import CONFLICTS_PREFIX, LauFile, decode, digest, display_name, is_context_name, read_loose
 from .errors import LaudoError
 
 PROMPT_PLACEHOLDER = "{prompt}"
@@ -216,7 +215,7 @@ class SessionCheck:
         if self.problems:
             lines += ["", "ATENÇÃO — marcações do laudo alteradas:"]
             lines += [f"  • {p}" for p in self.problems]
-            lines.append("Use 'Desfazer edição da IA' (ou 'laudo ai --undo') para voltar ao início da sessão.")
+            lines.append("Use 'Desfazer edição da IA' para voltar ao início da sessão.")
         elif self.changed:
             lines.append("As marcações do laudo (seções, imagens, tabelas, referências e variáveis) estão intactas.")
         return "\n".join(lines)
@@ -541,28 +540,3 @@ def end_session(folder: Path) -> None:
     sync_session(folder)
     shutil.rmtree(ai_dir(folder), ignore_errors=True)
     LauFile(folder).prune_workspace()
-
-
-def run_session_here(
-    folder: Path, files: list[Path] | None = None, request: str = "", *, config: Config | None = None
-) -> int:
-    """Run the agent in the current terminal (``laudo ai``); returns its exit code."""
-    command = prepare_session(folder, files, request, config=config)
-    try:
-        process = subprocess.Popen(command, cwd=project_dir(folder.resolve()))
-    except OSError as e:
-        raise LaudoError(f"Não foi possível executar {command[0]}: {e}") from e
-    try:
-        while True:
-            try:
-                return process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                pass
-            try:
-                sync_session(folder)
-            except (LaudoError, OSError):
-                pass  # e.g. a file being written; the next round or the final check gets it
-    except KeyboardInterrupt:
-        process.kill()
-        process.wait()
-        return 130

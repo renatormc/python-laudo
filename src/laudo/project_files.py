@@ -2,7 +2,7 @@
 
 They live in the project's ``.lau`` file (see ``lau_file``). A shared model is a subfolder of the
 templates folder; its texts, variables and data (in a ``.lau`` file or loose) go into the new
-project's ``.lau`` (``laudo init``), its other non-``.docx`` files are copied next to it, and
+project's ``.lau`` ("Novo a partir de modelo"), its other non-``.docx`` files are copied next to it, and
 "Salvar como modelo" copies the project's texts and variables back into the model.
 """
 
@@ -98,8 +98,7 @@ def templates_dir() -> Path:
     path = load_config().templates_path
     if path is None:
         raise ProjectFileError(
-            "Pasta de modelos não configurada (Configurações → Preferências… ou "
-            "'laudo config templates_folder <pasta>')."
+            "Pasta de modelos não configurada (Configurações → Preferências…)."
         )
     if not path.is_dir():
         raise ProjectFileError(f"Pasta de modelos não encontrada: {path}")

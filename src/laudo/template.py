@@ -1,7 +1,7 @@
 import io
 from pathlib import Path
 
-from laudo.config import Config, load_config
+from laudo.config import load_config
 from laudo.lau_file import DOCUMENTS, LauFile, project_dir
 from laudo.errors import TemplateNotFoundError
 from laudo.project_files import read_template_name
@@ -23,8 +23,8 @@ def blank_template() -> bytes:
     return buffer.getvalue()
 
 
-def get_template(name: str, workdir: Path, config: Config | None = None) -> Path:
-    """Resolve ``<name>.docx``; ``config`` (default: the user config file) gives the templates folder.
+def get_template(name: str, workdir: Path) -> Path:
+    """Resolve ``<name>.docx``.
 
     The project's own ``template.docx`` lives in the ``.lau`` file: the path is then its synced copy.
     """
@@ -44,7 +44,7 @@ def get_template(name: str, workdir: Path, config: Config | None = None) -> Path
 
     tpl_name = read_template_name(workdir)
     if tpl_name is not None:
-        templates_path = (config or load_config()).templates_path
+        templates_path = load_config().templates_path
         if templates_path is not None:
             if templates_path.is_dir():
                 template_path = templates_path / tpl_name / f"{name}.docx"

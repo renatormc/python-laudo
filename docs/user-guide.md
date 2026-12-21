@@ -13,10 +13,8 @@ Tudo o que dá para fazer com o laudo, da estrutura da pasta a cada filtro dispo
 - [Modelos](#modelos)
 - [Filtros](#filtros)
 - [Funções](#funções)
-- [Linha de comando](#linha-de-comando)
+- [Integração com o sistema](#integração-com-o-sistema)
 - [Solução de problemas](#solução-de-problemas)
-
-Para usar o laudo dentro de outro programa Python, veja [laudo como biblioteca](library.md).
 
 ---
 
@@ -53,22 +51,21 @@ meu_caso/
 - Outros documentos `.docx` (inseridos com `subdoc`) ficam **fora** do `.lau`, na mesma pasta.
 - Uma pasta `.laudo/` aparece ao lado do `.lau` **só enquanto** o template ou as tabelas estão abertos no Word/LibreOffice, ou durante uma sessão de IA. O laudo a remove quando você fecha a janela ou abre outro laudo; se o Word ainda estiver com o documento aberto, ela fica até a próxima vez. Não a apague com algo aberto.
 - As cópias reduzidas das fotos são temporárias: o laudo as refaz quando precisa e as apaga ao terminar.
-- Se a pasta `.laudo/` veio de uma versão anterior, abrir o laudo na janela (ou executar `laudo pack`) leva o conteúdo dela para o `.lau`: as legendas passam a valer, o resto fica em `laudo/antigo/`, e as miniaturas são descartadas. Com mais de um `.lau` na pasta, só as miniaturas são descartadas, porque não dá para saber de qual deles é o resto.
+- Se a pasta `.laudo/` veio de uma versão anterior, abrir o laudo na janela leva o conteúdo dela para o `.lau`: as legendas passam a valer, o resto fica em `laudo/antigo/`, e as miniaturas são descartadas. Com mais de um `.lau` na pasta, só as miniaturas são descartadas, porque não dá para saber de qual deles é o resto.
 
 ### Projetos com arquivos soltos
 
-Antes do `.lau`, o laudo era uma pasta com os arquivos soltos (ou em `context/`) e as legendas em `.laudo/pics.sqlite`. Para converter, abra a pasta em **Arquivo → Converter pasta antiga…** e confirme, ou execute `laudo pack` dentro dela. O laudo cria `<nome da pasta>.lau` com os textos, as variáveis, os `.json`, as legendas, o template, as tabelas e o modelo escolhido. Os arquivos soltos são apagados depois de copiados para dentro dele; o que mudou de formato (como o `context.txt` e o `pics.sqlite`) é guardado também no original, em `laudo/antigo/`, dentro do `.lau`.
+Antes do `.lau`, o laudo era uma pasta com os arquivos soltos (ou em `context/`) e as legendas em `.laudo/pics.sqlite`. Para converter, abra a pasta em **Arquivo → Converter pasta antiga…** e confirme. O laudo cria `<nome da pasta>.lau` com os textos, as variáveis, os `.json`, as legendas, o template, as tabelas e o modelo escolhido. Os arquivos soltos são apagados depois de copiados para dentro dele; o que mudou de formato (como o `context.txt` e o `pics.sqlite`) é guardado também no original, em `laudo/antigo/`, dentro do `.lau`.
 
 - Um `.docx` que esteja aberto no Word/LibreOffice nessa hora continua solto, e o laudo segue usando-o; feche-o e clique em **Template** (ou **Tabelas**) para incluí-lo.
-- Depois que o `.lau` existe, só ele vale: um `.md` solto na pasta é ignorado, e também um `template.docx`, `tabelas.docx` ou `.json`, se já houver um com o mesmo nome dentro dele. Para incluir ou trocar um arquivo, coloque-o na pasta e execute `laudo pack` (o que já houver com o mesmo nome é **substituído**).
-- Se houver fotos na pasta `fotos/`, a janela pergunta se deve movê-las para dentro do `.lau`. O `laudo pack` não mexe nelas; para movê-las, execute depois `laudo photos import`.
-- O `laudo gen` gera o laudo de uma pasta antiga sem convertê-la.
+- Depois que o `.lau` existe, só ele vale: um `.md` solto na pasta é ignorado, e também um `template.docx`, `tabelas.docx` ou `.json`, se já houver um com o mesmo nome dentro dele. Para incluir ou trocar um arquivo, abra o `.lau` num programa de zip e coloque-o lá, na raiz (para o template, use **Laudo → Importar template…**).
+- Se houver fotos na pasta `fotos/`, a janela pergunta se deve movê-las para dentro do `.lau`. Você também pode movê-las depois, no [editor de imagens](#fotos-dentro-ou-fora-do-lau).
 
 Versões anteriores do laudo não abrem arquivos `.lau`. Se outras pessoas trabalham nos mesmos laudos, atualizem todas.
 
 ## Janela principal
 
-Abra um laudo com dois cliques no arquivo `.lau` (depois da [integração com o sistema](#integração-com-o-sistema)), em **Arquivo → Abrir laudo…** (Ctrl+O), em **Arquivo → Abrir recentes** (os últimos 10 laudos abertos; **Limpar lista** esvazia a lista, sem apagar nenhum laudo) ou com `laudo gui caso.lau`. Para começar um laudo, use **Arquivo → Novo laudo…** (Ctrl+Shift+N) e escolha onde salvar o `.lau`. Se já houver ali uma pasta `fotos/` com fotos, o laudo pergunta se deve movê-las para dentro do arquivo.
+Abra um laudo com dois cliques no arquivo `.lau` (depois da [integração com o sistema](#integração-com-o-sistema)), em **Arquivo → Abrir laudo…** (Ctrl+O), em **Arquivo → Abrir recentes** (os últimos 10 laudos abertos; **Limpar lista** esvazia a lista, sem apagar nenhum laudo). Para começar um laudo, use **Arquivo → Novo laudo…** (Ctrl+Shift+N) e escolha onde salvar o `.lau`. Se já houver ali uma pasta `fotos/` com fotos, o laudo pergunta se deve movê-las para dentro do arquivo.
 
 O comando `laudo` dentro de uma pasta abre o `.lau` que estiver ali; se houver mais de um, o laudo pergunta qual.
 
@@ -117,17 +114,19 @@ No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de model
 
 As fotos são reduzidas sozinhas ao gerar o laudo, sem alterar os originais.
 
-No menu **Ferramentas**, **Integrar ao sistema…** e **Remover integração com o sistema…** fazem o mesmo que o `laudo install-desktop` (veja [Integração com o sistema](#integração-com-o-sistema)).
+No menu **Ferramentas**, **Integrar ao sistema…** e **Remover integração com o sistema…** cuidam do atalho no menu e da abertura dos `.lau` com dois cliques (veja [Integração com o sistema](#integração-com-o-sistema)).
 
 A janela tem um tema claro e um escuro. Por padrão ela segue o do sistema, inclusive se ele mudar com o laudo aberto. Para usar sempre o mesmo, escolha **Claro** ou **Escuro** em **Tema**, nas preferências; a troca vale na hora.
 
 **Ajuda → Guia do usuário** (tecla F1) abre este guia no navegador.
 
+**Ajuda → Verificar atualizações…** consulta no GitHub se há uma versão nova. O programa pronto (AppImage ou Windows) também faz isso sozinho ao abrir, no máximo uma vez por dia, e só avisa se houver novidade: **Abrir página de download** leva ao arquivo novo, e **Ignorar esta versão** dispensa o aviso até sair a próxima. O laudo não se atualiza sozinho: [substitua o programa](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#atualizando) pelo que você baixou. Nenhum dado dos laudos é enviado, e a verificação automática pode ser desligada em **Configurações → Preferências…**.
+
 As tarefas rodam em segundo plano, e o resultado aparece numa janela. Depois de gerar um laudo, ela tem os botões **Abrir** e **Abrir pasta**; se **Abrir laudo após gerar** estiver ligado nas preferências, o documento abre direto, sem essa janela. Se algo falhar, a janela mostra o erro e os detalhes.
 
 ## Editor de imagens
 
-Aberto pelo botão **Imagens** (ou por `laudo captions`). Mostra as fotos do laudo para escrever legendas, renomear, organizar em grupos, adicionar e excluir. É também onde você escolhe se elas ficam [dentro ou fora do `.lau`](#fotos-dentro-ou-fora-do-lau).
+Aberto pelo botão **Imagens**. Mostra as fotos do laudo para escrever legendas, renomear, organizar em grupos, adicionar e excluir. É também onde você escolhe se elas ficam [dentro ou fora do `.lau`](#fotos-dentro-ou-fora-do-lau).
 
 ### Legendas
 
@@ -168,8 +167,6 @@ O laudo só apaga as fotos do lugar antigo depois de conferir que chegaram intei
 - Se, na volta, já houver uma pasta `fotos/` com **outras** fotos, ela é renomeada para `fotos-antigas`, para não misturar.
 
 As fotos são guardadas sem nenhuma alteração. O resto funciona igual nos dois casos: `image(...)`, grupos, legendas e geração. Enquanto o laudo está aberto, as fotos de dentro do `.lau` ocupam também espaço na pasta temporária do sistema.
-
-No terminal: `laudo photos` mostra onde as fotos estão, `laudo photos import` as move para dentro do `.lau` e `laudo photos export`, para a pasta.
 
 No laudo, a legenda aparece junto da foto como `<rótulo> 3 - <legenda>` (por exemplo, `Foto 3 - <legenda>`).
 
@@ -421,7 +418,7 @@ Ao fechar o laudo com o agente aberto, ele pergunta antes de encerrá-lo.
 | `context` | vê tudo o que o modelo recebe (variáveis, textos, fotos) |
 | `check` | confere as marcações do laudo desde o início da sessão |
 
-Basta pedir, por exemplo: "gere o laudo em PDF", "me mostre onde você alterou", "padronize as legendas das fotos" ou "veja as fotos e escreva as legendas". No Claude Code e no Antigravity essas chamadas já vêm autorizadas; o opencode pode pedir sua permissão para rodar o `curl`. Erros da geração pedida pelo agente aparecem no painel de resultados, sem janela de erro. A API existe só enquanto a janela do laudo está aberta (o `laudo ai` no terminal não tem essas ações).
+Basta pedir, por exemplo: "gere o laudo em PDF", "me mostre onde você alterou", "padronize as legendas das fotos" ou "veja as fotos e escreva as legendas". No Claude Code e no Antigravity essas chamadas já vêm autorizadas; o opencode pode pedir sua permissão para rodar o `curl`. Erros da geração pedida pelo agente aparecem no painel de resultados, sem janela de erro. A API existe só enquanto a janela do laudo está aberta.
 
 **As marcações do laudo são protegidas.** A sessão começa com a IA lendo um arquivo de instruções, que diz para não alterar, durante toda a sessão:
 
@@ -445,23 +442,6 @@ Em **Configurações → Preferências…**:
 
 - **Ferramenta de IA** (`ai_tool`): a ferramenta padrão.
 - **Comando da IA** (`ai_command`): linha de comando completa, para usar outra ferramenta ou outras opções. `{prompt}` marca onde entra a mensagem inicial (sem ele, ela vai no final) e `{system}`, um lembrete curto das regras.
-
-```bash
-laudo config ai_tool opencode
-laudo config ai_command "claude --model sonnet --append-system-prompt {system} {prompt}"
-```
-
-### Pelo terminal
-
-`laudo ai` abre a sessão no próprio terminal e, ao sair da ferramenta, confere as marcações:
-
-```bash
-laudo ai                                            # todos os textos
-laudo ai "Revise a ortografia." -f exame.md         # só o exame.md, com um primeiro pedido
-laudo ai --tool antigravity                         # outra ferramenta
-laudo ai --check                                    # confere as marcações desde o início da sessão
-laudo ai --undo                                     # desfaz a última sessão
-```
 
 Confira sempre o texto editado pela IA antes de gerar o laudo.
 
@@ -496,9 +476,9 @@ A geração para com um erro quando:
 
 Para editar o documento gerado antes de numerar as referências:
 
-1. Gere com **Pós-edição** marcado na janela (ou `laudo gen --pos-edit`). O `laudo.docx` (ou o nome configurado) sai com as marcações `${...}` intactas.
+1. Gere com **Pós-edição** marcado na janela. O `laudo.docx` (ou o nome configurado) sai com as marcações `${...}` intactas.
 2. Edite o `laudo.docx` à vontade (pode inserir, remover ou mover fotos e citações `${...}`).
-3. Clique em **Referências** (ou `laudo compile`). As referências são numeradas e o resultado vai para `laudo-final.docx` (`<nome configurado>-final.docx`) (ou `laudo-final.pdf` com **PDF** marcado / `--pdf`).
+3. Clique em **Referências**. As referências são numeradas e o resultado vai para `laudo-final.docx` (`<nome configurado>-final.docx`) (ou `laudo-final.pdf` com **PDF** marcado).
 
 O `laudo.docx` editado não é alterado, então dá para corrigir e compilar de novo quantas vezes quiser. Os mesmos erros de referência (não encontrada / duplicada) são mostrados na compilação.
 
@@ -523,11 +503,9 @@ O modelo é um documento normal do Word com marcações (sintaxe do [docxtpl](ht
 1. O `template.docx` de dentro do `.lau`; se não houver, um `template.docx` solto na mesma pasta; senão,
 2. o modelo compartilhado escolhido para o laudo, procurado em `<pasta de modelos>/<nome>/template.docx` (a pasta de modelos é definida nas [Configurações](#configurações)).
 
-O `laudo gen --template <arquivo>` usa um arquivo específico.
-
 ### Modelos compartilhados
 
-Mantenha uma pasta com uma subpasta por modelo e escolha-a como **Pasta de modelos** em **Configurações → Preferências…** (ou `laudo config templates_folder <pasta>`):
+Mantenha uma pasta com uma subpasta por modelo e escolha-a como **Pasta de modelos** em **Configurações → Preferências…**:
 
 ```
 modelos/
@@ -538,7 +516,7 @@ modelos/
 
 O `template.docx` do modelo fica solto na pasta dele, **fora** do `.lau`, porque é usado por todos os laudos do modelo. Modelos com os `.md` e as variáveis (`variaveis.json` ou o antigo `context.txt`) soltos na pasta do modelo também funcionam.
 
-Numa pasta nova e vazia, `laudo init local-de-crime` cria o `<nome da pasta>.lau`, seleciona o modelo e copia os textos, as variáveis e os `.json` dele. Os outros arquivos do modelo (exceto `.docx`) são copiados para a pasta. O `laudo template <nome>` só seleciona o modelo, sem copiar nada.
+Com o laudo aberto, **Arquivo → Novo a partir de modelo…** seleciona o modelo e copia os textos, as variáveis e os `.json` dele para o `.lau`. Os outros arquivos do modelo (exceto `.docx`) são copiados para a pasta.
 
 Na janela:
 
@@ -561,7 +539,7 @@ Para passar valores ao subdocumento: `{{p subdoc("capa", titulo=nome_exame) }}`.
 
 ## Configurações
 
-As configurações valem para todos os projetos e ficam no arquivo `~/.config/laudo/config.json` (no Windows, `C:\Users\<você>\.config\laudo\config.json`). Edite pela janela em **Configurações → Preferências…** ou pelo terminal:
+As configurações valem para todos os projetos e ficam no arquivo `~/.config/laudo/config.json` (no Windows, `C:\Users\<você>\.config\laudo\config.json`). Edite pela janela em **Configurações → Preferências…**:
 
 | Configuração | Padrão | O que é |
 |---|---|---|
@@ -569,22 +547,13 @@ As configurações valem para todos os projetos e ficam no arquivo `~/.config/la
 | `output_name` | `laudo` | **Nome do arquivo gerado**, sem extensão (`.docx` ou `.pdf` é acrescentado). `{pasta}` é trocado pelo nome da pasta, e `{arquivo}`, pelo nome do `.lau` |
 | `ai_tool` | `claude` | **Ferramenta de IA** usada em [Edição com IA](#edição-com-ia): `claude`, `opencode` ou `antigravity` |
 | `ai_command` | (vazio) | **Comando da IA**: linha de comando completa da sessão, com `{prompt}` (mensagem inicial) e `{system}` (lembrete das regras). Quando preenchido, é usado no lugar de `ai_tool` |
-| `open_after_gen` | `false` | **Abrir laudo após gerar**: abre o arquivo no programa padrão do sistema (Word, LibreOffice, leitor de PDF…) depois de **Gerar laudo** ou **Substituir referências**. No terminal, `--no-open` ignora a configuração |
+| `open_after_gen` | `false` | **Abrir laudo após gerar**: abre o arquivo no programa padrão do sistema (Word, LibreOffice, leitor de PDF…) depois de **Gerar laudo** ou **Substituir referências**. |
 | `editor_font` | (vazio) | **Fonte do editor** de textos (`.md`), por exemplo `Cascadia Code` ou `Georgia`. Vazio usa a fonte monoespaçada padrão do sistema |
 | `editor_font_size` | `0` | **Tamanho da fonte do editor** em pontos (`6` a `72`). `0` usa o tamanho padrão do sistema |
 | `theme` | `sistema` | **Tema** da janela: `claro`, `escuro` ou `sistema` (igual ao do sistema) |
+| `check_updates` | `true` | **Verificar atualizações ao abrir**: consulta no GitHub, no máximo uma vez por dia, se há uma versão nova (só no programa pronto) |
 
 Exemplo: com `output_name` = `laudo-{pasta}`, gerar o laudo na pasta `caso-123` cria `laudo-caso-123.docx`. Na [pós-edição](#pós-edição), o resultado de **Substituir referências** fica em `laudo-caso-123-final.docx`.
-
-```bash
-laudo config                              # mostra todas as configurações
-laudo config output_name "laudo-{pasta}"  # muda uma configuração
-laudo config templates_folder D:/modelos
-laudo config open_after_gen true          # true/false (ou sim/não)
-laudo config editor_font "Cascadia Code"  # "" volta para a fonte padrão
-laudo config editor_font_size 13          # 0 volta para o tamanho padrão
-laudo config theme escuro                 # claro, escuro ou sistema
-```
 
 Quem usava a variável de ambiente `LAUDOS_TEMPLATES_FOLDER`: ela só é lida enquanto o arquivo de configuração não existe. Depois de salvar as configurações, vale a **Pasta de modelos**.
 
@@ -677,39 +646,9 @@ Chame-as no modelo como `{{ funcao(argumentos) }}`.
 | `join_path` | `join_path("fotos", "a.jpg")` | junta partes de um caminho |
 | `subdoc`, `image` | veja [Modelos](#modelos) | |
 
-## Linha de comando
+## Integração com o sistema
 
-Os comandos trabalham no `.lau` da pasta atual. Para usar outro, passe `--dir` com o arquivo `.lau` ou a pasta dele (obrigatório quando a pasta tem mais de um).
-
-| Comando | O que faz |
-|---|---|
-| `laudo` / `laudo gui [arquivo.lau]` | abre a janela principal (padrão: o `.lau` da pasta atual) |
-| `laudo gen [arquivo.lau]` | cria o `laudo.docx` |
-| `laudo gen --pdf` | cria o `laudo.pdf` |
-| `laudo gen --output <arquivo>` | escolhe o arquivo de saída |
-| `laudo gen --template <arquivo>` | usa outro modelo |
-| `laudo gen --debug [arquivo]` | mostra tudo o que é passado ao modelo (ou salva num arquivo) |
-| `laudo gen --pos-edit` | mantém as marcações `${...}` sem numerá-las |
-| `laudo config [chave] [valor]` | mostra ou altera as [configurações](#configurações) |
-| `laudo compile [arquivo] [--pdf] [--output <arquivo>]` | numera as referências de um laudo gerado com `--pos-edit` (padrão: `laudo.docx` → `laudo-final.docx`, ou `laudo-final.pdf` com `--pdf`) |
-| `laudo ai ["<pedido>"] [-f <texto.md>] [--tool <ferramenta>]` | abre neste terminal uma sessão de IA para editar os textos, sem mexer nas marcações do laudo, e confere as marcações ao sair (veja [Edição com IA](#edição-com-ia)). `--check` confere, `--undo` desfaz a última sessão |
-| `laudo captions [arquivo.lau]` | abre o editor de imagens |
-| `laudo photos [import\|export]` | mostra onde ficam as fotos, ou as move para dentro (`import`) ou para fora (`export`) do `.lau` (veja [Fotos dentro ou fora do `.lau`](#fotos-dentro-ou-fora-do-lau)) |
-| `laudo pack` | reúne num `.lau` os arquivos soltos na pasta (`.md`, `context.txt`, `.json`, `template.docx`, `tabelas.docx`) e as legendas antigas (veja [Projetos com arquivos soltos](#projetos-com-arquivos-soltos)) |
-| `laudo vars` | mostra as variáveis (nome e valor) em JSON |
-| `laudo context [arquivo]` | mostra (ou salva) tudo o que está disponível para o modelo, em JSON |
-| `laudo init <nome>` | inicia um projeto a partir de um modelo compartilhado |
-| `laudo template <nome>` | seleciona um modelo compartilhado para a pasta |
-| `laudo reduce-images <origem> <destino> [--max N]` | reduz imagens: pasta → pasta, ou dentro de um `.docx`/`.odt`. Sem `--max`, pergunta o tamanho (padrão 450 px). Se o destino for igual à origem, os originais são sobrescritos |
-| `laudo install-desktop [--remove]` | integra o laudo ao sistema (ou desfaz, com `--remove`): arquivos `.lau` abertos com dois cliques e atalho **Laudo** no menu de aplicativos / Menu Iniciar. Veja [Integração com o sistema](#integração-com-o-sistema) |
-
-### Integração com o sistema
-
-Na janela, use **Ferramentas → Integrar ao sistema…**, ou execute uma vez no terminal:
-
-```bash
-laudo install-desktop
-```
+Na janela, use **Ferramentas → Integrar ao sistema…**.
 
 A partir daí:
 
@@ -720,7 +659,7 @@ Versões anteriores também punham **Abrir no laudo** no menu do botão direito;
 
 No Linux, se algo não aparecer logo, saia da sessão e entre de novo.
 
-Tudo abre a janela sem terminal. Se você reinstalar o laudo em outro lugar, execute o comando de novo. Para remover: **Ferramentas → Remover integração com o sistema…** ou `laudo install-desktop --remove`.
+Se você mudar o programa de lugar, integre de novo. Para remover: **Ferramentas → Remover integração com o sistema…**.
 
 ## Solução de problemas
 
@@ -733,13 +672,12 @@ Tudo abre a janela sem terminal. Se você reinstalar o laudo em outro lugar, exe
 | `Uso inválido de image/image_group na linha …` | deixe o comando sozinho na linha, com o número de colunas no `image_group` |
 | `Referência "x" não encontrada` | o `${x}` cita uma foto ou item que não foi inserido no documento |
 | `Referência "…" … está duplicada` | o mesmo item (`${Rótulo\|nome}`) foi inserido duas vezes |
-| `Template 'x.docx' não encontrado` | a mensagem lista todas as pastas procuradas; adicione o arquivo ou escolha outro modelo com `laudo template <nome>` |
+| `Template 'x.docx' não encontrado` | a mensagem lista todas as pastas procuradas; adicione o arquivo ou escolha outro modelo em **Arquivo → Novo a partir de modelo…** |
 | `No filter named '…'` | esse filtro não existe, ou um filtro do laudo foi usado dentro de um `.md` (só é permitido no modelo) |
-| `Há mais de um arquivo .lau em …` | informe qual usar: `laudo gen caso.lau`, ou `--dir caso.lau` nos outros comandos |
+| `Há mais de um arquivo .lau em …` | abra o arquivo `.lau`, e não a pasta |
 | `O arquivo … não existe mais` | o `.lau` foi movido ou renomeado com a janela aberta; volte-o ao lugar e salve |
 | `Não foi possível ler ….lau` | o arquivo está corrompido, tem senha ou não é um zip; restaure uma cópia. O laudo não grava por cima dele |
 | `… não está em UTF-8` | o texto foi salvo em outra codificação; salve-o como UTF-8 |
-| Um `.md`, `template.docx` ou `tabelas.docx` da pasta é ignorado | o laudo usa os de dentro do `.lau`; execute `laudo pack` para incluir (ou trocar) o arquivo |
+| Um `.md`, `template.docx` ou `tabelas.docx` da pasta é ignorado | o laudo usa os de dentro do `.lau`; veja [como incluir ou trocar um arquivo](#projetos-com-arquivos-soltos) |
 | Uma variável aparece vazia | abra **Contexto** e confira o nome exato da variável |
-| `A interface gráfica não está instalada` | o laudo foi instalado sem a janela; reinstale com `pipx install --force "laudo[gui]"` |
 | `LibreOffice não encontrado` | instale o LibreOffice para gerar PDF |

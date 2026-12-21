@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 
 from typing import TYPE_CHECKING
 
-from .. import photos
+from .. import photos, updates
 from ..ai import SessionCheck
 from ..config import Config, config_path, default_compile_paths, load_config
 from ..errors import LaudoError, TemplateNotFoundError
@@ -344,6 +344,8 @@ class MainWindow(QMainWindow):
                                        busy=True, tip="install-desktop --remove")
         self.settings_action = a("&Preferências…", self._on_settings, icon="settings", shortcut="Ctrl+,", busy=True)
         guide_action = a("&Guia do usuário", self._open_user_guide, shortcut="F1")
+        self.update_action = a("&Verificar atualizações…", self._on_check_updates,
+                               tip="Consulta no GitHub se há uma versão nova do laudo")
 
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu("&Arquivo")
@@ -370,7 +372,7 @@ class MainWindow(QMainWindow):
         settings_menu = menu_bar.addMenu("&Configurações")
         settings_menu.addAction(self.settings_action)
         help_menu = menu_bar.addMenu("A&juda")
-        help_menu.addAction(guide_action)
+        help_menu.addActions([guide_action, self.update_action])
 
         toolbar = QToolBar("Ações")
         toolbar.setObjectName("actions")
@@ -470,6 +472,59 @@ class MainWindow(QMainWindow):
     def _open_user_guide(self) -> None:
         QDesktopServices.openUrl(QUrl(USER_GUIDE_URL))
 
+    # ------------------------------------------------------------ updates
+    def start_automatic_update_check(self) -> None:
+        """Look for a new release without disturbing: failures and "no news" are not shown."""
+        if updates.automatic_check_due():
+            self._check_updates(automatic=True)
+
+    def _on_check_updates(self) -> None:
+        self._check_updates(automatic=False)
+
+    def _check_updates(self, automatic: bool) -> None:
+        # Not _run_task: it must not block the window nor appear as a running task.
+        self.update_action.setEnabled(False)
+        worker = _Worker(lambda: updates.check() or "")
+        worker.setAutoDelete(False)
+        self._workers.add(worker)
+
+        def done() -> None:
+            self._workers.discard(worker)
+            self.update_action.setEnabled(True)
+
+        def finished(version: str) -> None:
+            done()
+            if version and not (automatic and updates.is_ignored(version)):
+                self._show_update(version)
+            elif not automatic:
+                self._notify("Atualizações", f"Você já usa a versão mais recente do laudo ({updates.current_version()}).")
+
+        def failed(message: str, _tb: str) -> None:
+            done()
+            if not automatic:
+                self._notify("Atualizações", message)
+
+        worker.signals.finished.connect(finished)
+        worker.signals.failed.connect(failed)
+        self._pool.start(worker)
+
+    def _show_update(self, version: str) -> None:
+        box = QMessageBox(QMessageBox.Icon.Information, "Atualizações", f"Há uma versão nova do laudo: {version}",
+                          QMessageBox.StandardButton.NoButton, self)
+        box.setInformativeText(
+            f"Você usa a {updates.current_version()}. Para atualizar, baixe a versão nova, feche o laudo e substitua "
+            "o programa no mesmo lugar."
+        )
+        download = box.addButton("Abrir página de download", QMessageBox.ButtonRole.AcceptRole)
+        ignore = box.addButton("Ignorar esta versão", QMessageBox.ButtonRole.DestructiveRole)
+        later = box.addButton("Depois", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(download)
+        box.setEscapeButton(later)
+        download.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(updates.RELEASES_URL)))
+        ignore.clicked.connect(lambda: updates.ignore_version(version))
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
+
     # ------------------------------------------------------------ project files
     def _show_message(self, text: str) -> None:
         self.status_label.setText(text)
@@ -510,6 +565,8 @@ class MainWindow(QMainWindow):
         try:
             if path is not None:
                 path = path.expanduser().resolve()
+                if not path.exists():
+                    raise LaudoError(f"Pasta ou arquivo não encontrado: {path}")
                 if path.is_file() and not is_lau(path):
                     path, select = path.parent, path.name  # e.g. a .md of an older project
             found = self._find_project(path or Path.cwd(), explicit=path is not None)
@@ -1476,4 +1533,5 @@ def run_main(path: Path | None = None) -> None:
     app.setDesktopFileName(APP_ID)  # match the installed laudo.desktop (taskbar icon on Linux)
     window = MainWindow(path)
     window.showMaximized()
+    QTimer.singleShot(2000, window.start_automatic_update_check)
     sys.exit(app.exec())

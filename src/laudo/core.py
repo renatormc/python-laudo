@@ -11,7 +11,6 @@ from docxtpl import DocxTemplate
 from jinja2 import Template
 
 from .docx_reference_replacer import DocxReferenceReplacer, raise_reference_errors
-from .config import Config
 from .errors import ImageNotFoundError, LaudoError
 from .lau_file import LauFile, is_lau
 from .project_files import read_variables, text_variable
@@ -213,12 +212,12 @@ def context_to_json(ctx: dict) -> str:
 
 
 def _render_to_bytes(
-    source: Path | bytes, context: dict, workdir: Path, replace_references: bool, config: Config | None = None
+    source: Path | bytes, context: dict, workdir: Path, replace_references: bool
 ) -> bytes:
     temp_folder = Path(tempfile.mkdtemp(prefix="laudo_"))
     try:
         tpl = DocxTemplate(BytesIO(source) if isinstance(source, bytes) else str(source))
-        renv = create_render_env(tpl, temp_folder, workdir, config)
+        renv = create_render_env(tpl, temp_folder, workdir)
         tpl.render(context, jinja_env=renv.jinja_env)
         if replace_references:
             raise_reference_errors(DocxReferenceReplacer().replace_in_doc(tpl.docx))
@@ -236,10 +235,9 @@ def render_docx(
     replace_references: bool = True,
     *,
     workdir: Path | None = None,
-    config: Config | None = None,
 ) -> Path:
     workdir = workdir or Path(output_path).parent
-    output_path.write_bytes(_render_to_bytes(template_path, context, workdir, replace_references, config))
+    output_path.write_bytes(_render_to_bytes(template_path, context, workdir, replace_references))
     return output_path
 
 
@@ -250,16 +248,15 @@ def render_doc(
     replace_references: bool = True,
     *,
     workdir: Path | None = None,
-    config: Config | None = None,
 ) -> Path:
     workdir = workdir or Path(output_path).parent
     if context.replaces == 0:
-        data = _render_to_bytes(template_path, context.ctx, workdir, replace_references, config)
+        data = _render_to_bytes(template_path, context.ctx, workdir, replace_references)
     else:
         # The markdown expanded into {{p subdoc(...)}} tags; a second pass renders them.
         # The intermediate document stays in memory instead of round-tripping through disk.
-        first = _render_to_bytes(template_path, context.ctx, workdir, False, config)
-        data = _render_to_bytes(first, context.ctx, workdir, replace_references, config)
+        first = _render_to_bytes(template_path, context.ctx, workdir, False)
+        data = _render_to_bytes(first, context.ctx, workdir, replace_references)
     output_path.write_bytes(data)
     return output_path
 
@@ -268,26 +265,16 @@ def gen_laudo(
     folder: Path,
     output: Path,
     *,
-    debug: bool | Path = False,
-    template: Path | None = None,
     pos_edit: bool = False,
-    config: Config | None = None,
 ) -> Path:
-    """Generate ``output`` from the project ``folder`` (a ``.lau`` file, or a folder with a single one).
-
-    ``config`` replaces the user config file (``~/.config/laudo/config.json``) for
-    template lookup; library users (e.g. web servers) pass it to stay independent
-    of the account running the process.
-    """
+    """Generate ``output`` from the project ``folder`` (a ``.lau`` file, or a folder with a single one)."""
     if is_lau(folder) and not folder.is_file() and not LauFile(folder).has_old_project():
         raise LaudoError(f"Arquivo não encontrado: {folder}")
-    template_path = template if template is not None else get_template("template", folder, config)
+    template_path = get_template("template", folder)
     if output.suffix != ".pdf":
         output = output.with_suffix(template_path.suffix)
 
     context = _build_context(folder)
-    if debug:
-        _write_debug(context, debug)
     if output.suffix == ".pdf":
         from .pdf import convert_to_pdf
 
@@ -295,12 +282,12 @@ def gen_laudo(
         temp_folder = Path(tempfile.mkdtemp(prefix="laudo_"))
         try:
             doc_path = temp_folder / f"{output.stem}{template_path.suffix}"
-            render_doc(template_path, context, doc_path, replace_references=not pos_edit, workdir=folder, config=config)
+            render_doc(template_path, context, doc_path, replace_references=not pos_edit, workdir=folder)
             return convert_to_pdf(doc_path, output)
         finally:
             shutil.rmtree(temp_folder, ignore_errors=True)
 
-    return render_doc(template_path, context, output, replace_references=not pos_edit, workdir=folder, config=config)
+    return render_doc(template_path, context, output, replace_references=not pos_edit, workdir=folder)
 
 
 def compile_laudo(source: Path, output: Path) -> Path:
@@ -328,22 +315,3 @@ def compile_laudo(source: Path, output: Path) -> Path:
         return convert_to_pdf(doc_path, output)
     finally:
         shutil.rmtree(temp_folder, ignore_errors=True)
-
-
-def _write_debug(context: LaudoContext, debug: bool | Path) -> None:
-    if isinstance(debug, Path) and debug.suffix == ".pkl":
-        import pickle
-
-        debug.write_bytes(pickle.dumps(context))
-        print(f"Context pickled to {debug}")
-        return
-    import pprint
-
-    formatted = pprint.pformat(context, indent=2, sort_dicts=False)
-    if isinstance(debug, Path):
-        debug.write_text(formatted, encoding="utf-8")
-        print(f"Context written to {debug}")
-    else:
-        print("--- context ---")
-        print(formatted)
-        print("---------------")

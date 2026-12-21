@@ -85,6 +85,11 @@ class SettingsDialog(QDialog):
         self.open_check.setChecked(config.open_after_gen)
         form.addRow("", self.open_check)
 
+        self.updates_check = QCheckBox("Verificar atualizações ao abrir")
+        self.updates_check.setToolTip("No máximo uma vez por dia, consulta no GitHub se há uma versão nova do laudo")
+        self.updates_check.setChecked(config.check_updates)
+        form.addRow("", self.updates_check)
+
         self.theme_combo = QComboBox()
         for name, label in ((THEME_SYSTEM, "Igual ao do sistema"), (THEME_LIGHT, "Claro"), (THEME_DARK, "Escuro")):
             self.theme_combo.addItem(label, name)
@@ -208,6 +213,7 @@ class SettingsDialog(QDialog):
             editor_font=self._font_family,
             editor_font_size=self._font_size,
             theme=self.theme_combo.currentData(),
+            check_updates=self.updates_check.isChecked(),
             ai_tool=self.ai_combo.currentData(),
             ai_command=self.ai_command_edit.text().strip(),
         )

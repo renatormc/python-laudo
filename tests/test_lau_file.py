@@ -1,19 +1,24 @@
 import io
-import subprocess
-import sys
 import zipfile
 from pathlib import Path
 
 import pytest
 from docx import Document
 
-from laudo import LaudoError, Project, convert, db
+from laudo import db
+from laudo.core import gen_laudo
+from laudo.errors import LaudoError
 from laudo.lau_file import CAPTIONS_ENTRY, CONFLICTS_PREFIX, OLD_FILES_PREFIX, LauFile
 from laudo.core import _build_context
 from laudo.globals.table_func import find_tables_file
-from laudo.project_files import read_template_name, save_project_as_model
-from laudo.config import Config, save_config
+from laudo.project_files import read_template_name, save_project_as_model, write_variables
+from laudo.config import Config, default_output, save_config
 from laudo.template import get_template
+from laudo.variables import make_variable
+
+
+def _generate(project: Path) -> Path:
+    return gen_laudo(project, default_output(project, pdf=False))
 
 
 def test_update_keeps_other_entries(tmp_path: Path) -> None:
@@ -45,7 +50,7 @@ def test_older_project_is_read_and_packed_on_first_write(tmp_path: Path, sub: st
     assert _build_context(tmp_path).ctx["a"] == "Olá Ana"
     assert not list(tmp_path.glob("*.lau"))  # reading changes nothing
 
-    Project(tmp_path).write_text("b", "B")
+    LauFile(tmp_path).update({"b.md": "B"})
     assert LauFile(tmp_path).names() == ["a.md", "b.md", "dados.json", "variaveis.json"]
     assert not (ctx / "a.md").exists() and not (ctx / "dados.json").exists()
     assert list(LauFile(tmp_path).read_state(OLD_FILES_PREFIX)) == ["context.txt"]  # the others are entries
@@ -58,11 +63,8 @@ def test_zip_wins_over_loose_files_until_packed(tmp_path: Path) -> None:
     store.update({"a.md": "zip", "b.md": "b"})
     (tmp_path / "a.md").write_text("solto", encoding="utf-8")
     assert store.read_text("a.md") == "zip"
-    for expected in ("a.md", "No loose"):
-        result = subprocess.run(
-            [sys.executable, "-m", "laudo", "pack", "--dir", str(tmp_path)], capture_output=True, text=True
-        )
-        assert result.returncode == 0 and expected in result.stdout
+    assert store.pack_loose() == ["a.md"]
+    assert store.pack_loose() == []
     assert store.read_texts() == {"a.md": "solto", "b.md": "b"}
     assert not (tmp_path / "a.md").exists()
 
@@ -72,7 +74,7 @@ def test_unreadable_zip_is_reported_and_not_overwritten(tmp_path: Path) -> None:
     with pytest.raises(LaudoError, match="caso.lau"):
         _build_context(tmp_path)
     with pytest.raises(LaudoError, match="caso.lau"):
-        Project(tmp_path).update_variables(a="1")
+        write_variables(tmp_path, {"a": make_variable("1")})
     assert (tmp_path / "caso.lau").read_bytes() == b"isto nao e um zip"
 
 
@@ -101,14 +103,13 @@ def test_documents_are_packed_and_used_from_the_zip(tmp_path: Path) -> None:
     (tmp_path / "capa.docx").write_bytes(_docx("capa"))
     assert get_template("template", tmp_path) == tmp_path / "template.docx"  # older project
 
-    proj = Project(tmp_path)
-    proj.update_variables(nome="Ana")
-    with zipfile.ZipFile(proj.path) as zf:
+    write_variables(tmp_path, {"nome": make_variable("Ana")})
+    with zipfile.ZipFile(LauFile(tmp_path).path) as zf:
         assert sorted(zf.namelist()) == ["tabelas.docx", "template.docx", "variaveis.json"]
     assert not (tmp_path / "template.docx").exists() and not (tmp_path / "context" / "tabelas.docx").exists()
     assert (tmp_path / "capa.docx").is_file()  # other documents stay
     assert LauFile(tmp_path).names() == ["variaveis.json"]
-    assert _first_paragraph(proj.generate()) == "Olá Ana"
+    assert _first_paragraph(_generate(tmp_path)) == "Olá Ana"
     tables = find_tables_file(tmp_path)
     assert tables is not None and tmp_path not in tables.parents
     assert not (tmp_path / ".laudo").exists()
@@ -127,7 +128,7 @@ def test_edited_document_goes_back_to_the_zip(tmp_path: Path) -> None:
     copy.write_bytes(_docx("v2"))
     assert store.sync_documents().updated == ["template.docx"]
     assert store.sync_documents().updated == []
-    assert _first_paragraph(Project(tmp_path).generate()) == "v2"
+    assert _first_paragraph(_generate(tmp_path)) == "v2"
 
     store.update({"template.docx": _docx("v3")})  # changed in the zip: the copy follows
     assert _first_paragraph(get_template("template", tmp_path)) == "v3"
@@ -184,16 +185,16 @@ def test_lau_has_everything_but_the_photos(tmp_path: Path) -> None:
     for folder in (origin, dest):
         (folder / "fotos").mkdir(parents=True)
         Image.new("RGB", (10, 10)).save(folder / "fotos" / "sala.png")
-    proj = Project(origin / "caso 1.lau")
-    proj.set_template(_template(tmp_path, "{{ nome }}: {{ pics.get('sala').caption }} {{ dados[0] }}"))
-    proj.update_variables(nome="Ana")
-    proj.set_caption("sala", "Vista da sala")
-    LauFile(proj.path).update({"dados.json": "[7]"})
+    store = LauFile(origin / "caso 1.lau")
+    store.import_document("template.docx", _template(tmp_path, "{{ nome }}: {{ pics.get('sala').caption }} {{ dados[0] }}"))
+    write_variables(store.path, {"nome": make_variable("Ana")})
+    db.set_caption("sala", "Vista da sala", store.path)
+    store.update({"dados.json": "[7]"})
     assert not (origin / ".laudo" / "pics.sqlite").exists()
 
-    (dest / "outro nome.lau").write_bytes(proj.path.read_bytes())
-    assert _first_paragraph(Project(dest / "outro nome.lau").generate()) == "Ana: Vista da sala 7"
-    assert Project(dest).path == dest / "outro nome.lau"
+    (dest / "outro nome.lau").write_bytes(store.path.read_bytes())
+    assert _first_paragraph(_generate(dest / "outro nome.lau")) == "Ana: Vista da sala 7"
+    assert LauFile(dest).path == dest / "outro nome.lau"
 
 
 def _template(folder: Path, text: str) -> Path:
@@ -210,25 +211,19 @@ def test_several_lau_files_in_a_folder(tmp_path: Path) -> None:
     a.update({"context.txt": "x = A\n"})
     b.update({"context.txt": "x = B\n"})
     with pytest.raises(LaudoError, match="a.lau, b.lau"):
-        Project(tmp_path)
+        LauFile(tmp_path)
     with pytest.raises(LaudoError, match="a.lau, b.lau"):
-        convert(tmp_path, tmp_path / "x.docx")
-    config = Config(output_name="{arquivo}")
-    outs = [Project(lau.path, config=config).generate() for lau in (a, b)]
+        gen_laudo(tmp_path, tmp_path / "x.docx")
+    save_config(Config(output_name="{arquivo}"))
+    outs = [_generate(lau.path) for lau in (a, b)]
     assert [(o.name, _first_paragraph(o)) for o in outs] == [("a.docx", "A"), ("b.docx", "B")]
     # the loose template is shared: taking it into one file must not remove it from the other
     a.editable_document("template.docx")
     assert (tmp_path / "template.docx").is_file()
     assert a.documents_dir != b.documents_dir
 
-    result = subprocess.run(
-        [sys.executable, "-m", "laudo", "gen", str(b.path), "--output", str(tmp_path / "cli.docx")],
-        capture_output=True, text=True,
-    )
-    assert result.returncode == 0, result.stderr
-    assert _first_paragraph(tmp_path / "cli.docx") == "B"
     with pytest.raises(LaudoError, match="não encontrado"):
-        convert(tmp_path / "c.lau", tmp_path / "x.docx")  # typo in the name
+        gen_laudo(tmp_path / "c.lau", tmp_path / "x.docx")  # typo in the name
 
 
 def test_older_project_brings_captions_and_model(tmp_path: Path) -> None:
@@ -243,10 +238,7 @@ def test_older_project_brings_captions_and_model(tmp_path: Path) -> None:
     conn.close()
     (state / ".template").write_text("pericia\n", encoding="utf-8")
     (tmp_path / "a.md").write_text("x", encoding="utf-8")
-    result = subprocess.run(
-        [sys.executable, "-m", "laudo", "pack", "--dir", str(tmp_path)], capture_output=True, text=True
-    )
-    assert result.returncode == 0, result.stderr
+    LauFile(tmp_path).pack_loose()
     assert not state.exists()
     assert db.get_pic_infos(tmp_path) == {"sala": db.PicInfo("Sala", "Figura")}
     assert read_template_name(tmp_path) == "pericia"
@@ -346,7 +338,7 @@ def test_generating_leaves_nothing_in_the_folder(tmp_path: Path) -> None:
     LauFile(tmp_path / "caso.lau").update({"template.docx": _docx("{{ pics.get('sala').thumb }}")})
     (tmp_path / "fotos").mkdir()
     Image.new("RGB", (900, 900)).save(tmp_path / "fotos" / "sala.png")
-    thumb = Path(_first_paragraph(Project(tmp_path).generate()))
+    thumb = Path(_first_paragraph(_generate(tmp_path)))
     assert thumb.is_file() and sorted(p.name for p in tmp_path.iterdir()) == ["caso.lau", "fotos", "laudo.docx"]
 
 

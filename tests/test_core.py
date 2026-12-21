@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from laudo.core import (
@@ -10,6 +11,7 @@ from laudo.core import (
     _read_context_pics,
     _read_markdown,
     _replace_pos_vars,
+    gen_laudo,
     render_docx,
 )
 
@@ -78,7 +80,6 @@ def test_replace_pos_vars():
 
 
 def test_replace_pos_vars_rejects_macro_inside_text():
-    import pytest
     from laudo.errors import LaudoError
 
     for line in ("Veja image(foto1) abaixo", "image(a) e image(b)", "image_group(local)", "image_group(a, 2) fim"):
@@ -92,8 +93,6 @@ def test_image_group_supports_any_number_of_columns(tmp_path: Path):
     from docx import Document
     from lxml import etree
 
-    from laudo import convert
-
     project = tmp_path / "proj"
     grupo = project / "fotos" / "grupo"
     grupo.mkdir(parents=True)
@@ -105,7 +104,7 @@ def test_image_group_supports_any_number_of_columns(tmp_path: Path):
 
     for cols in (1, 2, 3, 4):
         (project / "laudo.md").write_text(f"image_group(grupo, {cols})\n", encoding="utf-8")
-        out = convert(project, project / f"out{cols}.docx")
+        out = gen_laudo(project, project / f"out{cols}.docx")
         xml = zipfile.ZipFile(out).read("word/document.xml")
         etree.fromstring(xml)
         assert xml.count(b"<pic:pic") == 5, f"cols={cols}"
@@ -113,7 +112,6 @@ def test_image_group_supports_any_number_of_columns(tmp_path: Path):
 
 
 def test_pics_require_missing_gives_clear_error():
-    import pytest
     from laudo.errors import ImageNotFoundError
 
     pics = PicsContext([{"refname": "a", "group": "g"}])
@@ -299,3 +297,44 @@ def test_subdoc_with_images_produces_valid_xml(sample_project: Path, tmp_path: P
     etree.fromstring(xml)  # raises XMLSyntaxError on undeclared prefixes
     assert xml.count(b"<pic:pic") == 2
     Document(str(output))  # python-docx can reopen it
+
+
+def test_pos_edit_then_compile(sample_project: Path) -> None:
+    from docx import Document
+
+    from laudo.core import compile_laudo
+    from laudo.errors import LaudoError
+    from laudo.lau_file import LauFile
+
+    template = Document()
+    template.add_paragraph("${Foto|sala} Sala")
+    template.add_paragraph("Ver foto ${sala}.")
+    template.save(str(sample_project / "novo.docx"))
+    LauFile(sample_project).import_document("template.docx", sample_project / "novo.docx")
+
+    def paragraphs(path: Path) -> list[str]:
+        return [p.text for p in Document(str(path)).paragraphs]
+
+    source, final = sample_project / "laudo.docx", sample_project / "laudo-final.docx"
+    with pytest.raises(LaudoError, match="pós-edição"):
+        compile_laudo(source, final)
+    gen_laudo(sample_project, source, pos_edit=True)
+    compile_laudo(source, final)
+    assert paragraphs(final) == ["Foto 1 Sala", "Ver foto 1."]
+    assert "${Foto|sala} Sala" in paragraphs(source)  # the editable source keeps its markers
+
+
+@pytest.mark.skipif(
+    __import__("shutil").which("libreoffice") is None and __import__("shutil").which("soffice") is None,
+    reason="LibreOffice not installed",
+)
+def test_concurrent_pdf(sample_project: Path, tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    (sample_project / "laudo.docx").write_bytes(b"keep")  # must not be clobbered by pdf generation
+    outputs = [tmp_path / f"saida{i}.pdf" for i in range(3)]
+    with ThreadPoolExecutor(3) as pool:
+        results = list(pool.map(lambda out: gen_laudo(sample_project, out), outputs))
+    assert results == outputs
+    assert all(out.read_bytes().startswith(b"%PDF") for out in outputs)
+    assert (sample_project / "laudo.docx").read_bytes() == b"keep"

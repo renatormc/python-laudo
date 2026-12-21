@@ -23,7 +23,7 @@ switch ($command) {
         Write-Host "Commands:"
         Write-Host "  test         Run tests (passes extra args to pytest)"
         Write-Host "  sync         Sync dependencies"
-        Write-Host "  run [args]   Run laudo CLI"
+        Write-Host "  [file.lau]   Open the window"
         exit 1
     }
     default {

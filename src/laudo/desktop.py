@@ -1,12 +1,12 @@
-"""Desktop integration (``laudo install-desktop``) for Linux and Windows.
+"""Desktop integration (Ferramentas → "Integrar ao sistema…") for Linux and Windows.
 
 - ``.lau`` files open in laudo with a double click: shared MIME type / Windows file association;
 - application menu entry: freedesktop ``.desktop`` file / Windows Start Menu shortcut.
 
 Older versions also added "Abrir no laudo" to context menus: installing and removing delete those entries.
 
-Everything runs ``<python> -m laudo gui ...`` directly, so no terminal is opened
-(on Windows ``pythonw.exe`` is used for the same reason).
+Everything runs ``frozen.gui_command()`` directly, so no terminal is opened: the packaged program
+(the ``.AppImage`` file, ``laudo.exe``) or ``<python> -m laudo`` (``pythonw.exe`` on Windows).
 """
 
 import os
@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .config import config_path
 from .errors import LaudoError
+from .frozen import gui_command
 
 _ICON_PNG = Path(__file__).parent / "gui" / "assets" / "icon.png"
 _DESKTOP_NAME = "laudo.desktop"
@@ -49,12 +50,6 @@ def _remove_old_menus() -> None:
         data_home / "nautilus" / "scripts" / "Abrir no laudo",
     ):
         old.unlink(missing_ok=True)
-
-
-def _windows_python() -> str:
-    exe = Path(sys.executable)
-    pythonw = exe.with_name("pythonw.exe")
-    return str(pythonw if pythonw.is_file() else exe)
 
 
 def _windows_icon() -> str:
@@ -93,11 +88,12 @@ def _install_windows_file_type(remove: bool) -> str:
             except OSError:
                 pass  # missing, or with subkeys of other programs
     else:
+        program, *args = gui_command()
         values = {
             _WIN_EXTENSION: _WIN_FILE_CLASS,
             file_class: "Laudo",
             rf"{file_class}\DefaultIcon": _windows_icon(),
-            rf"{file_class}\shell\open\command": f'"{_windows_python()}" -m laudo gui "%1"',
+            rf"{file_class}\shell\open\command": " ".join([f'"{program}"', *args, '"%1"']),
         }
         for key_name, value in values.items():
             with winreg.CreateKey(root, key_name) as key:
@@ -166,14 +162,14 @@ def _install_mime(remove: bool) -> Path:
     return package
 
 
-def app_desktop_entry(python: str) -> str:
-    exec_line = " ".join(_desktop_quote(a) for a in (python, "-m", "laudo", "gui")) + " %f"
+def app_desktop_entry(command: list[str], icon: Path) -> str:
+    exec_line = " ".join(_desktop_quote(a) for a in command) + " %f"
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=Laudo\n"
         "Comment=Editor de laudos\n"
-        f"Icon={_ICON_PNG}\n"
+        f"Icon={icon}\n"
         f"Exec={exec_line}\n"
         "Terminal=false\n"
         f"MimeType={MIME_TYPE};\n"
@@ -195,11 +191,16 @@ def _install_xdg_app(remove: bool) -> Path:
     """Application menu entry (freedesktop ``.desktop`` file)."""
     apps_dir = _data_home_dir() / "applications"
     desktop = apps_dir / _APP_DESKTOP_NAME
+    # A copy: the files of an AppImage are only there while it runs.
+    icon = _data_home_dir() / "icons" / "hicolor" / "256x256" / "apps" / f"{APP_ID}.png"
     if remove:
         desktop.unlink(missing_ok=True)
+        icon.unlink(missing_ok=True)
     else:
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        _save_file_icon(icon)
         apps_dir.mkdir(parents=True, exist_ok=True)
-        desktop.write_text(app_desktop_entry(sys.executable), encoding="utf-8")
+        desktop.write_text(app_desktop_entry(gui_command(), icon), encoding="utf-8")
     _run_quiet("update-desktop-database", str(apps_dir))
     return desktop
 
@@ -221,10 +222,11 @@ def _install_start_menu(remove: bool) -> Path:
         link.unlink(missing_ok=True)
         return link
     link.parent.mkdir(parents=True, exist_ok=True)
+    program, *args = gui_command()
     script = "; ".join([
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + _ps_quote(str(link)) + ")",
-        "$s.TargetPath = " + _ps_quote(_windows_python()),
-        "$s.Arguments = '-m laudo gui'",
+        "$s.TargetPath = " + _ps_quote(program),
+        "$s.Arguments = " + _ps_quote(" ".join(args)),
         "$s.WorkingDirectory = " + _ps_quote(str(Path.home())),
         "$s.IconLocation = " + _ps_quote(_windows_icon()),
         "$s.Description = 'Editor de laudos'",

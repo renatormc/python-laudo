@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from laudo import LaudoError, convert
+from laudo.core import gen_laudo
+from laudo.errors import LaudoError
 from laudo.lau_file import LauFile
 from laudo.project_files import write_variables
 from laudo.variables import Variable, from_text, make_variable, parse_variables, render_variables, to_text
@@ -71,5 +72,5 @@ def test_lists_in_templates(tmp_path: Path) -> None:
     template.add_paragraph("{{ a }}")
     template.save(str(tmp_path / "template.docx"))
     LauFile(tmp_path).update({"a.md": "{{ nomes }}"})
-    convert(tmp_path, tmp_path / "x.docx")
+    gen_laudo(tmp_path, tmp_path / "x.docx")
     assert [p.text for p in Document(str(tmp_path / "x.docx")).paragraphs] == ["Ana, Rui", "Ana+Rui+Eva+Ivo", "Ana, Rui"]

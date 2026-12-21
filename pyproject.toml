@@ -1,7 +1,7 @@
 [project]
 name = "laudo"
-version = "0.5.0"
-description = "Generate forensic report using docxtpl templates"
+version = "0.6.0"
+description = "Desktop editor of forensic reports, using docxtpl templates"
 readme = "README.md"
 authors = [
     { name = "renatormc", email = "renatomartinsrmc@gmail.com" }
@@ -9,8 +9,9 @@ authors = [
 requires-python = ">=3.13"
 license = { text = "MIT" }
 classifiers = [
+    "Private :: Do Not Upload",  # not on PyPI: distributed in GitHub releases
     "Development Status :: 3 - Alpha",
-    "Environment :: Console",
+    "Environment :: X11 Applications :: Qt",
     "Intended Audience :: Legal Industry",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
@@ -20,23 +21,16 @@ classifiers = [
 dependencies = [
     "beautifulsoup4>=4.14.3",
     "docxtpl[subdoc]>=0.20.2",
-    "inquirer>=3.4.1",
-    "PieXif>=1.1",
     "Pillow>=10.0",
     "python-dateutil>=2.9.0.post0",
     "python-docx-replace>=0.4.4",
-]
-
-[project.optional-dependencies]
-# Desktop GUI (laudo / laudo gui / laudo captions). Library use does not need it.
-gui = [
     "ptyprocess>=0.7 ; sys_platform != 'win32'",
     "PySide6>=6.6",
     "pyte>=0.8.2",
     "pywinpty>=2.0 ; sys_platform == 'win32'",
 ]
 
-[project.scripts]
+[project.gui-scripts]
 laudo = "laudo.__main__:main"
 
 [project.urls]
@@ -46,7 +40,6 @@ Issues = "https://github.com/renatormc/python-laudo/issues"
 
 [dependency-groups]
 dev = [
-    "laudo[gui]",
     "mypy>=1.20.2",
     "pyinstaller>=6.20.0",
     "pytest>=8.0",

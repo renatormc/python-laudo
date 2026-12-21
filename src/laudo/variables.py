@@ -161,10 +161,6 @@ def render_variables(variables: Mapping[str, Variable]) -> str:
         raise LaudoError(f"Valor de variável inválido (use texto, número, booleano, lista ou dicionário): {e}") from e
 
 
-def plain_values(variables: Mapping[str, Variable]) -> dict[str, JsonValue]:
-    return {name: var.value for name, var in variables.items()}
-
-
 class _TextList(list[JsonValue]):
     """A list written directly in the document (``{{ pessoas }}``) reads "Ana, Rui", not "['Ana', 'Rui']"."""
 

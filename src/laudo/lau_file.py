@@ -102,14 +102,6 @@ def lau_path(project: Path) -> Path:
     return found[0] if found else project / f"{project.resolve().name or 'laudo'}{LAU_SUFFIX}"
 
 
-def existing_project(project: str | Path) -> Path:
-    """``project`` as a Path; raises when the folder, or the folder of the ``.lau`` file, does not exist."""
-    path = Path(project)
-    if not project_dir(path).is_dir():
-        raise LaudoError(f"Pasta não encontrada: {project_dir(path)}")
-    return path
-
-
 def context_folder(folder: Path) -> Path:
     """Where the loose files of an older project are (``context/`` when it exists)."""
     sub = folder / "context"

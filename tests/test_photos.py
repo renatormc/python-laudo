@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from laudo import LaudoError, captions, db, photos
+from laudo import captions, db, photos
+from laudo.errors import LaudoError
 from laudo.images import thumbnail_for
 from laudo.lau_file import LauFile
 

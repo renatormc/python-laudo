@@ -1,22 +1,8 @@
-"""Public API to read and edit the captions and labels of a project's photos.
+"""Captions and labels of the photos, by photo name (used by the AI agent through ``gui/agent_api.py``).
 
-Every function takes the project first: its ``.lau`` file, or a folder with a single one. Photos
-are the images of ``fotos/``, inside the ``.lau`` file or next to it (recursively); a photo is identified by its *name*, the file
-name without extension (``fotos/local/sala.jpg`` → ``"sala"``), which is also
-the name used in ``image(sala)`` and ``${sala}``. Names given with the image's
-extension (``"sala.jpg"``) are accepted too.
-
-Captions and labels are stored in the ``.lau`` file (see ``db``).
-An empty stored label means the default one (``DEFAULT_LABEL``, "Foto").
-
-Example::
-
-    from laudo import captions
-
-    for photo in captions.list_photos("caso.lau"):
-        print(photo.name, photo.label, photo.caption)
-    captions.set_caption("caso.lau", "sala", "Vista geral da sala")
-    captions.set_captions("caso.lau", {"porta": "Porta arrombada", "janela": {"label": "Figura"}})
+The name of a photo is its file name without extension (``fotos/local/sala.jpg`` → ``"sala"``), the one
+used in ``image(sala)`` and ``${sala}``; names with the extension of the image are accepted too.
+Stored in the ``.lau`` file (see ``db``), where an empty label means the default one.
 """
 
 from collections.abc import Iterable, Mapping
@@ -26,49 +12,15 @@ from pathlib import Path
 from . import db
 from .errors import ImageNotFoundError, LaudoError
 from .images import fotos_dir, list_images
-from .lau_file import existing_project
-
-DEFAULT_LABEL = db.DEFAULT_LABEL
-
-__all__ = [
-    "DEFAULT_LABEL",
-    "CaptionUpdate",
-    "Photo",
-    "clear_caption",
-    "export_captions",
-    "get_caption",
-    "get_photo",
-    "list_groups",
-    "list_photos",
-    "missing_captions",
-    "resolve_name",
-    "set_caption",
-    "set_captions",
-]
 
 
 @dataclass(frozen=True)
 class Photo:
-    """A photo of ``fotos/`` with its caption and label."""
-
-    name: str  # file name without extension: the refname used in image(...) and ${...}
+    name: str  # file name without extension
     group: str  # subfolder of fotos/ in POSIX form ("" for photos directly in fotos/)
-    path: Path  # image file
+    path: Path
     caption: str
-    label: str  # effective label: DEFAULT_LABEL when none was set
-
-    @property
-    def has_caption(self) -> bool:
-        return bool(self.caption.strip())
-
-    def to_dict(self) -> dict[str, str]:
-        return {
-            "name": self.name,
-            "group": self.group,
-            "path": str(self.path),
-            "caption": self.caption,
-            "label": self.label,
-        }
+    label: str  # effective label: the default one when none was set
 
 
 @dataclass(frozen=True)
@@ -79,45 +31,23 @@ class CaptionUpdate:
     label: str | None = None
 
 
-UpdateValue = str | CaptionUpdate | Mapping[str, str | None] | None
-
-
 def _group_of(img: Path, fotos: Path) -> str:
     rel = img.relative_to(fotos).parent
     return "" if rel == Path(".") else rel.as_posix()
 
 
-def _photo(img: Path, fotos: Path, info: db.PicInfo) -> Photo:
-    return Photo(
-        name=img.stem,
-        group=_group_of(img, fotos),
-        path=img,
-        caption=info.caption,
-        label=info.label or DEFAULT_LABEL,
-    )
-
-
-def _normalize_caption(caption: str) -> str:
-    """Captions are single-line paragraphs in the document."""
-    return " ".join(caption.split())
-
-
-def list_photos(folder: str | Path, group: str | None = None) -> list[Photo]:
-    """Photos of ``fotos/`` sorted by group then name; ``group`` keeps only that subfolder."""
-    folder = existing_project(folder)
-    fotos = fotos_dir(folder)
-    infos = db.get_pic_infos(folder)
-    wanted = None if group is None else group.strip().strip("/").replace("\\", "/")
-    photos = [_photo(img, fotos, infos.get(img.stem, db.PicInfo())) for img in list_images(folder)]
-    if wanted is not None:
+def list_photos(project: Path, group: str | None = None) -> list[Photo]:
+    """Photos sorted by group then name; ``group`` keeps only that subfolder."""
+    fotos = fotos_dir(project)
+    infos = db.get_pic_infos(project)
+    photos = []
+    for img in list_images(project):
+        info = infos.get(img.stem, db.PicInfo())
+        photos.append(Photo(img.stem, _group_of(img, fotos), img, info.caption, info.label or db.DEFAULT_LABEL))
+    if group is not None:
+        wanted = group.strip().strip("/").replace("\\", "/")
         photos = [p for p in photos if p.group == wanted]
-    photos.sort(key=lambda p: (p.group, p.name))
-    return photos
-
-
-def list_groups(folder: str | Path) -> list[str]:
-    """Subfolders of ``fotos/`` that contain photos (``""`` for photos directly in ``fotos/``)."""
-    return sorted({p.group for p in list_photos(folder)})
+    return sorted(photos, key=lambda p: (p.group, p.name))
 
 
 def _not_found(name: str, names: Iterable[str]) -> ImageNotFoundError:
@@ -141,94 +71,26 @@ def _resolve(name: str, photos: Mapping[str, Photo]) -> str:
     raise _not_found(candidate, photos)
 
 
-def resolve_name(folder: str | Path, name: str) -> str:
-    """Photo name for ``name`` (``"sala"`` or ``"sala.jpg"``); raises ``ImageNotFoundError``."""
-    return _resolve(name, {p.name: p for p in list_photos(folder)})
+def set_captions(project: Path, updates: Iterable[tuple[str, CaptionUpdate]]) -> list[Photo]:
+    """Change captions and/or labels in one transaction; returns the updated photos.
 
-
-def get_photo(folder: str | Path, name: str) -> Photo:
-    """One photo by name; raises ``ImageNotFoundError`` when it does not exist."""
-    photos = {p.name: p for p in list_photos(folder)}
-    return photos[_resolve(name, photos)]
-
-
-def get_caption(folder: str | Path, name: str) -> str:
-    return get_photo(folder, name).caption
-
-
-def missing_captions(folder: str | Path, group: str | None = None) -> list[Photo]:
-    """Photos still without a caption."""
-    return [p for p in list_photos(folder, group) if not p.has_caption]
-
-
-def export_captions(folder: str | Path, group: str | None = None) -> dict[str, dict[str, str]]:
-    """``{name: {"caption": ..., "label": ...}}``, accepted back by ``set_captions``."""
-    return {p.name: {"caption": p.caption, "label": p.label} for p in list_photos(folder, group)}
-
-
-def _as_update(name: str, value: UpdateValue) -> CaptionUpdate:
-    if value is None:
-        return CaptionUpdate(caption="")
-    if isinstance(value, str):
-        return CaptionUpdate(caption=value)
-    if isinstance(value, CaptionUpdate):
-        update = value
-    elif isinstance(value, Mapping):
-        unknown = set(value) - {"caption", "label"}
-        if unknown:
-            raise LaudoError(f"Chave(s) inválida(s) para '{name}': {', '.join(sorted(map(str, unknown)))}.")
-        update = CaptionUpdate(value.get("caption"), value.get("label"))
-    else:
-        raise LaudoError(f"Valor inválido para '{name}': esperado texto, dict ou CaptionUpdate.")
-    for field, text in (("caption", update.caption), ("label", update.label)):
-        if text is not None and not isinstance(text, str):
-            raise LaudoError(f"{field} inválido para '{name}'.")
-    if update.caption is None and update.label is None:
-        raise LaudoError(f"Informe caption e/ou label para '{name}'.")
-    return update
-
-
-def set_captions(
-    folder: str | Path,
-    updates: Mapping[str, UpdateValue] | Iterable[tuple[str, UpdateValue]],
-) -> list[Photo]:
-    """Change captions and/or labels of several photos in one transaction.
-
-    ``updates`` maps photo name to a caption (``str``; ``None`` clears it), a
-    ``CaptionUpdate`` or a ``{"caption": ..., "label": ...}`` dict (missing keys keep
-    the current value). Every name is checked before anything is written: an unknown
-    photo raises ``ImageNotFoundError`` and nothing changes. Returns the updated photos.
+    Every name is checked before anything is written: an unknown photo raises
+    ``ImageNotFoundError`` and nothing changes. Captions become a single line.
     """
-    folder = existing_project(folder)
-    photos = {p.name: p for p in list_photos(folder)}
-    pairs = list(updates.items()) if isinstance(updates, Mapping) else list(updates)
-    stored = db.get_pic_infos(folder)
+    photos = {p.name: p for p in list_photos(project)}
+    stored = db.get_pic_infos(project)
     working: dict[str, db.PicInfo] = {}
-    for raw_name, value in pairs:
+    for raw_name, update in updates:
         name = _resolve(raw_name, photos)
-        update = _as_update(name, value)
+        if update.caption is None and update.label is None:
+            raise LaudoError(f"Informe caption e/ou label para '{name}'.")
         current = working.get(name) or stored.get(name, db.PicInfo())
-        caption = _normalize_caption(update.caption) if update.caption is not None else current.caption
+        caption = " ".join(update.caption.split()) if update.caption is not None else current.caption
         label = db.normalize_label(update.label if update.label is not None else current.label)
         working[name] = db.PicInfo(caption, label)
     if working:
-        db.set_pic_infos(working.items(), folder)
+        db.set_pic_infos(working.items(), project)
     return [
-        Photo(name, photos[name].group, photos[name].path, info.caption, info.label or DEFAULT_LABEL)
+        Photo(name, photos[name].group, photos[name].path, info.caption, info.label or db.DEFAULT_LABEL)
         for name, info in working.items()
     ]
-
-
-def set_caption(
-    folder: str | Path,
-    name: str,
-    caption: str | None = None,
-    *,
-    label: str | None = None,
-) -> Photo:
-    """Change the caption and/or label of one photo; ``None`` keeps the current value."""
-    return set_captions(folder, [(name, CaptionUpdate(caption, label))])[0]
-
-
-def clear_caption(folder: str | Path, name: str) -> Photo:
-    return set_caption(folder, name, "")

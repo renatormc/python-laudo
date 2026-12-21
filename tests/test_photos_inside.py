@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from laudo import LaudoError, Project, captions, db, photos
+from laudo import captions, db, photos
+from laudo.errors import LaudoError
 from laudo.images import fotos_dir, list_images
 from laudo.lau_file import PHOTOS_MARKER, LauFile
 
@@ -47,7 +48,7 @@ def test_import_and_export(lau: Path) -> None:
     inside = fotos_dir(lau)
     assert inside != outside and _files(inside) == before
     assert photos.list_groups(lau) == ["local", "vazio"]
-    assert captions.get_photo(lau, "sala").caption == "A sala"
+    assert db.get_caption("sala", lau) == "A sala"
     with pytest.raises(LaudoError, match="já estão dentro"):
         photos.import_photos(lau)
 
@@ -225,15 +226,15 @@ def test_import_keeps_unused_photos_of_the_file(tmp_path: Path) -> None:
     assert LauFile(target).read_state("laudo/conflitos/") == {"fotos/a.png": old.read_bytes()}
 
 
-def test_project_without_photos_and_library(tmp_path: Path) -> None:
-    project = Project(tmp_path / "caso.lau")
-    project.import_photos()
-    assert project.photos_inside and project.photos() == []
-    added = project.add_photos([_picture(tmp_path / "sala.png", "red")], "local")
-    assert [(p.name, p.group) for p in added] == [("sala", "local")]
-    project.write_text("laudo", "image(sala)")
-    project.export_photos()
-    assert not project.photos_inside and (tmp_path / "fotos" / "local" / "sala.png").is_file()
+def test_project_without_photos(tmp_path: Path) -> None:
+    project = tmp_path / "caso.lau"
+    photos.import_photos(project)
+    assert photos.photos_inside(project) and captions.list_photos(project) == []
+    photos.add_photos(project, [_picture(tmp_path / "sala.png", "red")], "local")
+    assert [(p.name, p.group) for p in captions.list_photos(project)] == [("sala", "local")]
+    LauFile(project).update({"laudo.md": "image(sala)"})
+    photos.export_photos(project)
+    assert not photos.photos_inside(project) and (tmp_path / "fotos" / "local" / "sala.png").is_file()
 
 
 def test_old_photo_dates(lau: Path) -> None:
@@ -299,9 +300,9 @@ def test_photos_are_inside_by_default(tmp_path: Path) -> None:
     assert [p.name for p in list_images(new.path)] == ["sala.png"]
 
     # the .lau file does not exist yet
-    project = Project(tmp_path / "x" / "lib.lau")
-    project.add_photos([picture])
-    assert project.photos_inside and "fotos/sala.png" in _entries(tmp_path / "x" / "lib.lau")
+    project = tmp_path / "x" / "novo.lau"
+    photos.add_photos(project, [picture])
+    assert photos.photos_inside(project) and "fotos/sala.png" in _entries(project)
 
 
 def test_existing_folder_is_still_used(tmp_path: Path) -> None:

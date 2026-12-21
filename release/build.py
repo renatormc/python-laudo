@@ -1,0 +1,68 @@
+"""Build the downloadable files of a release, for the system it runs on:
+
+- Linux: ``dist/laudo-linux-x86_64.AppImage``
+- Windows: ``dist/laudo-windows-x86_64.zip``
+
+Usage: ``uv run python release/build.py``. The names have no version on purpose: the desktop
+integration points to the file, so replacing it with a newer one keeps it working.
+"""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DIST = ROOT / "dist"
+BUILD = ROOT / "build"
+PROGRAM = DIST / "laudo"
+
+APPIMAGETOOL_URL = "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+APPIMAGETOOL_SHA256 = "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+
+
+def appimagetool() -> Path:
+    tool = BUILD / "appimagetool-1.9.1.AppImage"
+    if not tool.is_file():
+        with urllib.request.urlopen(APPIMAGETOOL_URL) as response:
+            content = response.read()
+        if hashlib.sha256(content).hexdigest() != APPIMAGETOOL_SHA256:
+            sys.exit("appimagetool: unexpected checksum")
+        tool.write_bytes(content)
+        tool.chmod(0o755)
+    return tool
+
+
+def build_appimage() -> Path:
+    appdir = BUILD / "AppDir"
+    shutil.rmtree(appdir, ignore_errors=True)
+    shutil.copytree(PROGRAM, appdir / "usr" / "lib" / "laudo", symlinks=True)
+    (appdir / "AppRun").symlink_to("usr/lib/laudo/laudo")
+    shutil.copy(ROOT / "release" / "laudo.desktop", appdir)
+    shutil.copy(ROOT / "src" / "laudo" / "gui" / "assets" / "icon.png", appdir / "laudo.png")
+    (appdir / ".DirIcon").symlink_to("laudo.png")
+    output = DIST / "laudo-linux-x86_64.AppImage"
+    output.unlink(missing_ok=True)
+    subprocess.run(
+        [str(appimagetool()), "--no-appstream", str(appdir), str(output)],
+        env={**os.environ, "ARCH": "x86_64", "APPIMAGE_EXTRACT_AND_RUN": "1"},  # no FUSE in containers
+        check=True,
+    )
+    return output
+
+
+def build_zip() -> Path:
+    return Path(shutil.make_archive(str(DIST / "laudo-windows-x86_64"), "zip", DIST, PROGRAM.name))
+
+
+def main() -> None:
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "laudo.spec"], cwd=ROOT, check=True)
+    output = build_zip() if sys.platform == "win32" else build_appimage()
+    print(f"Built {output} ({output.stat().st_size / 1e6:.0f} MB)")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,7 +1,6 @@
 """Editor of the photos of ``fotos/``: captions, names and groups."""
 
 import re
-import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import cast
@@ -861,15 +860,3 @@ class ImageEditor(QWidget):
             QMessageBox.critical(self, "Salvar legendas", str(e))
             return
         self._status_bar.showMessage(f"{len(saved)} legenda(s) salva(s)", 3000)
-
-
-def run(dir_path: Path | None = None) -> None:
-    from .main_window import install_qt_translations, set_app_icon
-
-    app = theme.create_app()
-    set_app_icon(app)
-    theme.apply_user_theme(app)
-    install_qt_translations(app)
-    window = ImageEditor(dir_path)
-    window.show()
-    sys.exit(app.exec())
