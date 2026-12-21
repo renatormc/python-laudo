@@ -511,9 +511,9 @@ class MainWindow(QMainWindow):
     def _show_update(self, version: str) -> None:
         box = QMessageBox(QMessageBox.Icon.Information, "Atualizações", f"Há uma versão nova do laudo: {version}",
                           QMessageBox.StandardButton.NoButton, self)
+        how = "execute o instalador" if sys.platform == "win32" else "substitua o programa no mesmo lugar"
         box.setInformativeText(
-            f"Você usa a {updates.current_version()}. Para atualizar, baixe a versão nova, feche o laudo e substitua "
-            "o programa no mesmo lugar."
+            f"Você usa a {updates.current_version()}. Para atualizar, baixe a versão nova, feche o laudo e {how}."
         )
         download = box.addButton("Abrir página de download", QMessageBox.ButtonRole.AcceptRole)
         ignore = box.addButton("Ignorar esta versão", QMessageBox.ButtonRole.DestructiveRole)

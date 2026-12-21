@@ -65,12 +65,23 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --locked
       - run: uv run --locked python release/build.py
-      - name: Test the program
-        run: uv run --locked python release/smoke_test.py dist/laudo/laudo.exe
+      - name: Test the installer and the installed program
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:LOCALAPPDATA\Programs\Laudo"
+          $setup = Start-Process dist\laudo-windows-x86_64-setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { Get-Content setup.log; throw "setup failed: $($setup.ExitCode)" }
+          $command = (Get-Item "HKCU:\Software\Classes\laudo.lau\shell\open\command").GetValue("")
+          if ($command -ne "`"$app\laudo.exe`" `"%1`"") { throw "wrong file association: $command" }
+          uv run --locked python release/smoke_test.py "$app\laudo.exe"
+          if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+          if (Test-Path "$app\laudo.exe") { throw "uninstall left the program" }
+          if (Test-Path "HKCU:\Software\Classes\laudo.lau") { throw "uninstall left the file association" }
       - uses: actions/upload-artifact@v7
         with:
           name: laudo-windows
-          path: dist/laudo-windows-x86_64.zip
+          path: dist/laudo-windows-x86_64-setup.exe
           if-no-files-found: error
 
   release:

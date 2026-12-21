@@ -6,7 +6,7 @@ Escreva o laudo em **Markdown**, coloque as fotos numa pasta e receba um documen
 
 Baixe a [versão mais recente](https://github.com/renatormc/python-laudo/releases/latest); não é preciso ter o Python.
 
-- **Windows**: baixe `laudo-windows-x86_64.zip`, extraia e abra `laudo.exe`.
+- **Windows**: baixe `laudo-windows-x86_64-setup.exe` e execute-o.
 - **Linux**: baixe `laudo-linux-x86_64.AppImage`, dê permissão de execução (`chmod +x`) e abra-o.
 
 Para gerar PDF, instale também o [LibreOffice](https://pt-br.libreoffice.org/baixe-ja/libreoffice-novo/).

@@ -1,7 +1,7 @@
 """Build the downloadable files of a release, for the system it runs on:
 
 - Linux: ``dist/laudo-linux-x86_64.AppImage``
-- Windows: ``dist/laudo-windows-x86_64.zip``
+- Windows: ``dist/laudo-windows-x86_64-setup.exe`` (needs Inno Setup 6)
 
 Usage: ``uv run python release/build.py``. The names have no version on purpose: the desktop
 integration points to the file, so replacing it with a newer one keeps it working.
@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 import urllib.request
 from pathlib import Path
 
@@ -54,13 +55,33 @@ def build_appimage() -> Path:
     return output
 
 
-def build_zip() -> Path:
-    return Path(shutil.make_archive(str(DIST / "laudo-windows-x86_64"), "zip", DIST, PROGRAM.name))
+def inno_setup() -> str:
+    found = shutil.which("iscc")
+    if found:
+        return found
+    folders = [os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", "")]
+    folders.append(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs"))
+    for folder in folders:
+        exe = Path(folder) / "Inno Setup 6" / "ISCC.exe"
+        if exe.is_file():
+            return str(exe)
+    sys.exit("Inno Setup 6 not found: https://jrsoftware.org/isdl.php")
+
+
+def build_installer() -> Path:
+    from PIL import Image
+
+    with Image.open(ROOT / "src" / "laudo" / "gui" / "assets" / "icon.png") as icon:
+        icon.save(BUILD / "laudo.ico", sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
+    with (ROOT / "pyproject.toml").open("rb") as f:
+        version = tomllib.load(f)["project"]["version"]
+    subprocess.run([inno_setup(), "/Qp", f"/DAppVersion={version}", str(ROOT / "release" / "laudo.iss")], check=True)
+    return DIST / "laudo-windows-x86_64-setup.exe"
 
 
 def main() -> None:
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "laudo.spec"], cwd=ROOT, check=True)
-    output = build_zip() if sys.platform == "win32" else build_appimage()
+    output = build_installer() if sys.platform == "win32" else build_appimage()
     print(f"Built {output} ({output.stat().st_size / 1e6:.0f} MB)")
 
 

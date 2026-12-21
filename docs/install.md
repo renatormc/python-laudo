@@ -8,9 +8,10 @@ Para gerar PDF, instale também o [LibreOffice](https://pt-br.libreoffice.org/ba
 
 ## Windows
 
-1. Baixe `laudo-windows-x86_64.zip`.
-2. Extraia o zip e coloque a pasta `laudo` num lugar definitivo, por exemplo `C:\Users\<você>\Programas\laudo`. Não execute o programa de dentro do zip.
-3. Dê dois cliques em **`laudo.exe`**.
+1. Baixe `laudo-windows-x86_64-setup.exe` e execute-o. Não é preciso ser administrador: o programa é instalado só para o seu usuário.
+2. Abra o **Laudo** pelo Menu Iniciar.
+
+O instalador já cria o atalho e faz os arquivos `.lau` abrirem com dois cliques. Para remover o programa, use **Configurações → Aplicativos** do Windows; os seus laudos não são apagados.
 
 O Windows pode mostrar o aviso "O Windows protegeu o computador", porque o programa não tem assinatura digital: clique em **Mais informações → Executar assim mesmo**.
 
@@ -29,13 +30,16 @@ Funciona em distribuições x86_64 com glibc 2.35 ou mais nova (Ubuntu 22.04, De
 
 ## Menu do sistema e arquivos `.lau`
 
-Na janela, use **Ferramentas → Integrar ao sistema…** para ter o **Laudo** no menu e abrir arquivos `.lau` com dois cliques. Se mudar o programa de lugar, faça isso de novo.
+No Windows, o instalador já cuida disso. No Linux, na janela, use **Ferramentas → Integrar ao sistema…** para ter o **Laudo** no menu e abrir arquivos `.lau` com dois cliques. Se mudar o programa de lugar, faça isso de novo.
 
 ## Atualizando
 
 O laudo avisa ao abrir quando há uma versão nova; para consultar na hora, use **Ajuda → Verificar atualizações…**.
 
-Feche o laudo, baixe a versão nova e substitua o arquivo (ou a pasta, no Windows) no mesmo lugar. Os nomes não mudam entre as versões, então a integração com o sistema continua valendo. No Linux, repita o `chmod +x`.
+Feche o laudo e baixe a versão nova.
+
+- **Windows**: execute o instalador novo; ele substitui a versão instalada. Se você usava o `.zip` da versão 0.6.0, instale e depois apague a pasta antiga.
+- **Linux**: substitua o AppImage no mesmo lugar e repita o `chmod +x`. O nome não muda entre as versões, então a integração com o sistema continua valendo.
 
 ## Vindo da instalação com pipx
 

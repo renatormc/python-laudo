@@ -203,7 +203,7 @@ Example template usage:
 
 Not published to PyPI anymore (the `Private :: Do Not Upload` classifier blocks it). The program is packaged with PyInstaller and published in GitHub releases by `.github/workflows/release.yml`: bump `version` in `pyproject.toml` (and `uv.lock`), commit, then push a tag `v<version>` (e.g. `git tag v0.6.0 && git push origin v0.6.0`). The workflow fails if the tag does not match the project version. Run by hand (workflow_dispatch) it only builds, leaving the files as artifacts of the run.
 
-- `release/build.py` builds for the current system: `dist/laudo-linux-x86_64.AppImage` or `dist/laudo-windows-x86_64.zip`. The names have no version on purpose (the desktop integration points to the file).
+- `release/build.py` builds for the current system: `dist/laudo-linux-x86_64.AppImage` or `dist/laudo-windows-x86_64-setup.exe` (Inno Setup, `release/laudo.iss`: per-user install, Start Menu shortcut and `.lau` association with the same names and keys as `desktop.py`; never change its `AppId`). The names have no version on purpose (the desktop integration points to the file).
 - `laudo.spec` (entry point `main.py`): one-folder build. A single program without console (`laudo.exe` on Windows). New data files read through `__file__` are collected from `src/laudo` automatically; third-party packages with data or that read their own version must be added there. `HOST_LIBRARIES` are left out of the AppImage.
 - `release/smoke_test.py <program>` generates a document (`main.py --self-test <project> <output>`, only for this) and opens the window with the packaged program; the workflow runs it on both systems.
 - The Linux job runs in an `ubuntu:22.04` container so the AppImage works with glibc 2.35 or later.

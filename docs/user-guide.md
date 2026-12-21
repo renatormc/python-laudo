@@ -120,7 +120,7 @@ A janela tem um tema claro e um escuro. Por padrão ela segue o do sistema, incl
 
 **Ajuda → Guia do usuário** (tecla F1) abre este guia no navegador.
 
-**Ajuda → Verificar atualizações…** consulta no GitHub se há uma versão nova. O programa pronto (AppImage ou Windows) também faz isso sozinho ao abrir, no máximo uma vez por dia, e só avisa se houver novidade: **Abrir página de download** leva ao arquivo novo, e **Ignorar esta versão** dispensa o aviso até sair a próxima. O laudo não se atualiza sozinho: [substitua o programa](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#atualizando) pelo que você baixou. Nenhum dado dos laudos é enviado, e a verificação automática pode ser desligada em **Configurações → Preferências…**.
+**Ajuda → Verificar atualizações…** consulta no GitHub se há uma versão nova. O programa pronto (AppImage ou Windows) também faz isso sozinho ao abrir, no máximo uma vez por dia, e só avisa se houver novidade: **Abrir página de download** leva ao arquivo novo, e **Ignorar esta versão** dispensa o aviso até sair a próxima. O laudo não se atualiza sozinho: [instale a versão nova](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#atualizando). Nenhum dado dos laudos é enviado, e a verificação automática pode ser desligada em **Configurações → Preferências…**.
 
 As tarefas rodam em segundo plano, e o resultado aparece numa janela. Depois de gerar um laudo, ela tem os botões **Abrir** e **Abrir pasta**; se **Abrir laudo após gerar** estiver ligado nas preferências, o documento abre direto, sem essa janela. Se algo falhar, a janela mostra o erro e os detalhes.
 
