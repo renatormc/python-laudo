@@ -106,50 +106,86 @@ def test_cli_install_desktop_linux(isolated_home: Path, monkeypatch):
     if not sys.platform.startswith("linux"):
         return
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
-    monkeypatch.delenv("KDE_SESSION_VERSION", raising=False)
-    old_nemo = isolated_home / ".local" / "share" / "nemo" / "actions" / "laudo-here.nemo_action"
-    old_nemo.parent.mkdir(parents=True)
-    old_nemo.write_text("folder menu of an older version", encoding="utf-8")
+    share = isolated_home / ".local" / "share"
+    old_menus = [share / p for p in (
+        "kio/servicemenus/laudo.desktop", "nemo/actions/laudo.nemo_action", "nautilus/scripts/Abrir no laudo",
+    )]
+    for old in old_menus:
+        old.parent.mkdir(parents=True)
+        old.write_text("context menu of an older version", encoding="utf-8")
     result = subprocess.run(
         [sys.executable, "-m", "laudo", "install-desktop"],
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
-    menu = isolated_home / ".local" / "share" / "kio" / "servicemenus" / "laudo.desktop"
-    content = menu.read_text(encoding="utf-8")
-    assert "MimeType=application/x-laudo;" in content
-    assert "-m laudo gui %f" in content
-    assert menu.stat().st_mode & 0o100
-    share = isolated_home / ".local" / "share"
+    assert not any(old.exists() for old in old_menus)
     app = share / "applications" / "laudo.desktop"
     app_entry = app.read_text(encoding="utf-8")
     assert "-m laudo gui %f\n" in app_entry and "MimeType=application/x-laudo;" in app_entry
+    assert "Categories=Office;" in app_entry  # shows in the application menu
     mime = share / "mime" / "packages" / "laudo.xml"
     assert 'glob pattern="*.lau"' in mime.read_text(encoding="utf-8")
-    assert "Categories=Office;" in app_entry  # shows in the application menu
-    nemo = share / "nemo" / "actions"
-    assert "Extensions=lau;" in (nemo / "laudo.nemo_action").read_text(encoding="utf-8")
-    assert not old_nemo.exists()
     icon = share / "icons" / "hicolor" / "256x256" / "mimetypes" / "application-x-laudo.png"
     assert icon.is_file()
-    from laudo.desktop import nautilus_python_available
-
-    if nautilus_python_available():
-        nautilus = share / "nautilus-python" / "extensions" / "laudo_menu.py"
-    else:
-        nautilus = share / "nautilus" / "scripts" / "Abrir no laudo"
-        assert nautilus.stat().st_mode & 0o100
-    assert nautilus.is_file()
 
     result = subprocess.run(
         [sys.executable, "-m", "laudo", "install-desktop", "--remove"],
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert not menu.exists()
     assert not app.exists() and not mime.exists() and not icon.exists()
-    assert not (nemo / "laudo.nemo_action").exists()
-    assert not nautilus.exists()
+
+
+def test_old_context_menus_are_removed(isolated_home: Path, monkeypatch):
+    from laudo.desktop import _remove_old_menus
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(isolated_home))
+    old = isolated_home / "nautilus-python" / "extensions" / "laudo_menu.py"
+    old.parent.mkdir(parents=True)
+    old.write_text("", encoding="utf-8")
+    other = old.with_name("outro.py")
+    other.write_text("", encoding="utf-8")
+    _remove_old_menus()
+    assert not old.exists() and other.exists()
+
+
+def test_windows_file_type_has_no_menu_label(monkeypatch):
+    """Against a fake registry, starting from what an older version installed."""
+    import contextlib
+    import types
+
+    from laudo import desktop
+
+    base = r"Software\Classes\laudo.lau"
+    old_folder_menu = r"Software\Classes\Directory\shell\laudo"
+    keys: dict[str, dict[str, str]] = {
+        rf"{base}\shell\open": {"": "Abrir no laudo", "Icon": "laudo.ico"},
+        old_folder_menu: {"": "Abrir no laudo"},
+    }
+
+    def delete(container: dict, name: str) -> None:
+        if name not in container:
+            raise FileNotFoundError(name)
+        del container[name]
+
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(
+        HKEY_CURRENT_USER=None, REG_SZ=1,
+        CreateKey=lambda _root, name: contextlib.nullcontext(keys.setdefault(name, {})),
+        SetValueEx=lambda key, name, _r, _t, value: key.__setitem__(name or "", value),
+        DeleteValue=delete,
+        DeleteKey=lambda _root, name: delete(keys, name),
+    ))
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(desktop, "_windows_icon", lambda: "laudo.ico")
+    monkeypatch.setattr(desktop, "_notify_shell", lambda: None)
+
+    for _ in range(2):  # upgrade, then a repeated installation
+        desktop._install_windows_file_type(remove=False)
+        assert keys[r"Software\Classes\.lau"] == {"": "laudo.lau"}
+        assert keys[rf"{base}\shell\open\command"][""].endswith('-m laudo gui "%1"')
+        assert keys[rf"{base}\shell\open"] == {} and old_folder_menu not in keys
+    desktop._install_windows_file_type(remove=True)
+    assert keys == {}
 
 
 def test_desktop_quote():
@@ -159,73 +195,3 @@ def test_desktop_quote():
     assert _desktop_quote("/a b/python") == '"/a b/python"'
     assert _desktop_quote("/a$b") == '"/a\\\\$b"'
     assert _desktop_quote("/50%") == "/50%%"
-
-
-def test_nautilus_extension_both_apis(monkeypatch, tmp_path: Path):
-    """Run the generated extension against a fake ``gi`` for Nautilus API 4.0 and 3.0."""
-    import types
-
-    from laudo.desktop import nautilus_extension
-
-    for api in ("4.0", "3.0"):
-        launched: list[list[str]] = []
-
-        class MenuItem:
-            def __init__(self, name, label, icon):
-                self.label = label
-                self._cb = None
-
-            def connect(self, signal, cb):
-                self._cb = cb
-
-            def activate(self):
-                self._cb(self)
-
-        class FileInfo:
-            def __init__(self, path, is_dir=True):
-                self._path, self._dir = path, is_dir
-
-            def is_directory(self):
-                return self._dir
-
-            def get_location(self):
-                return types.SimpleNamespace(get_path=lambda: self._path)
-
-        def require_version(name, version, api=api):
-            if version != api:
-                raise ValueError(version)
-
-        gi = types.ModuleType("gi")
-        gi.require_version = require_version
-        repo = types.ModuleType("gi.repository")
-        repo.GObject = types.SimpleNamespace(GObject=type("GObject", (), {}))
-        repo.Nautilus = types.SimpleNamespace(MenuProvider=type("MenuProvider", (), {}), MenuItem=MenuItem)
-        monkeypatch.setitem(sys.modules, "gi", gi)
-        monkeypatch.setitem(sys.modules, "gi.repository", repo)
-
-        namespace: dict = {}
-        exec(compile(nautilus_extension("/py"), "laudo_menu.py", "exec"), namespace)
-        monkeypatch.setattr(namespace["subprocess"], "Popen", lambda cmd, **kw: launched.append(cmd))
-        provider = namespace["LaudoMenuProvider"]()
-        window = () if api == "4.0" else (object(),)
-
-        (item,) = provider.get_file_items(*window, [FileInfo("/casos/a b.lau", is_dir=False)])
-        item.activate()
-        assert provider.get_file_items(*window, [FileInfo("/x.md", is_dir=False)]) == []
-        assert provider.get_file_items(*window, [FileInfo("/a.lau", False), FileInfo("/b.lau", False)]) == []
-        assert provider.get_file_items(*window, [FileInfo("/casos")]) == []
-        assert provider.get_background_items(*window, FileInfo("/casos")) == []
-        assert launched == [["/py", "-m", "laudo", "gui", "/casos/a b.lau"]]
-
-
-def test_nautilus_script_only_opens_lau_files():
-    if not sys.platform.startswith("linux"):
-        return
-    from laudo.desktop import nautilus_script
-
-    def run(selected: str) -> str:
-        env = {"PATH": "/usr/bin:/bin", "NAUTILUS_SCRIPT_SELECTED_FILE_PATHS": selected + "\n"}
-        return subprocess.run(["sh", "-c", nautilus_script("echo")], env=env, capture_output=True, text=True).stdout
-
-    assert run("/casos/a b.lau") == "-m laudo gui /casos/a b.lau\n"
-    assert run("/casos") == run("/casos/x.docx") == run("") == ""

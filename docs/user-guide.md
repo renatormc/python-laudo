@@ -49,7 +49,7 @@ meu_caso/
 - As **fotos** ficam na pasta `fotos/`, **ao lado** do `.lau`; para levar o laudo a outro computador, copie os dois. Se preferir um arquivo só, [ponha as fotos dentro do `.lau`](#fotos-dentro-ou-fora-do-lau).
 - Uma pasta pode ter mais de um `.lau`. Eles usam as mesmas fotos, mas cada um tem seus textos e suas legendas. Nesse caso, use `{arquivo}` no [nome do arquivo gerado](#configurações), para um laudo não sobrescrever o outro.
 - Para editar o template e as tabelas, use **Template** e **Tabelas**. O Word/LibreOffice abre uma cópia que fica dentro de `.laudo/`, e cada vez que você salva nele o laudo leva a alteração para o `.lau`. Se a janela do laudo estiver fechada, isso acontece na próxima vez que você abrir ou gerar o laudo; por isso, faça-o antes de enviar o `.lau` a alguém.
-- Para começar com um template pronto, coloque o `template.docx` na pasta do `.lau`: ele é usado dali enquanto não houver um dentro do arquivo, e passa para dentro quando você clica em **Template**.
+- Para começar com um template pronto, use **Laudo → Importar template…** e escolha o `.docx` (com qualquer nome): uma cópia dele vai para dentro do `.lau`. Também dá para colocar um `template.docx` na pasta do `.lau`: ele é usado dali enquanto não houver um dentro do arquivo, e passa para dentro quando você clica em **Template**.
 - Outros documentos `.docx` (inseridos com `subdoc`) ficam **fora** do `.lau`, na mesma pasta.
 - Uma pasta `.laudo/` aparece ao lado do `.lau` **só enquanto** o template ou as tabelas estão abertos no Word/LibreOffice, ou durante uma sessão de IA. O laudo a remove quando você fecha a janela ou abre outro laudo; se o Word ainda estiver com o documento aberto, ela fica até a próxima vez. Não a apague com algo aberto.
 - As cópias reduzidas das fotos são temporárias: o laudo as refaz quando precisa e as apaga ao terminar.
@@ -67,7 +67,7 @@ Versões anteriores do laudo não abrem arquivos `.lau`. Se outras pessoas traba
 
 ## Janela principal
 
-Abra um laudo com dois cliques no arquivo `.lau` (depois da [integração com o sistema](#integração-com-o-sistema)), em **Arquivo → Abrir laudo…** (Ctrl+O) ou com `laudo gui caso.lau`. Para começar um laudo, use **Arquivo → Novo laudo…** (Ctrl+Shift+N) e escolha onde salvar o `.lau`.
+Abra um laudo com dois cliques no arquivo `.lau` (depois da [integração com o sistema](#integração-com-o-sistema)), em **Arquivo → Abrir laudo…** (Ctrl+O), em **Arquivo → Abrir recentes** (os últimos 10 laudos abertos; **Limpar lista** esvazia a lista, sem apagar nenhum laudo) ou com `laudo gui caso.lau`. Para começar um laudo, use **Arquivo → Novo laudo…** (Ctrl+Shift+N) e escolha onde salvar o `.lau`.
 
 O comando `laudo` dentro de uma pasta abre o `.lau` que estiver ali; se houver mais de um, o laudo pergunta qual.
 
@@ -104,15 +104,19 @@ Barra de ferramentas (também no menu **Laudo**). Numa janela estreita, os botõ
 | **Referências** (F6; no menu, **Substituir referências**) | numera as referências `${...}` do `laudo.docx` gerado com pós-edição e cria o `laudo-final.docx` (ou `laudo-final.pdf` com **PDF** marcado) |
 | **Imagens** | abre o [editor de imagens](#editor-de-imagens): legendas, nomes e grupos das fotos |
 | **Contexto** | salva e mostra **tudo** o que está disponível para o modelo (variáveis, textos, fotos). Útil para descobrir o nome exato de uma variável |
-| **Template** (no menu, **Editar template**) | abre no Word/LibreOffice o `template.docx` usado pelo laudo, na mesma ordem do **Gerar laudo** (veja [Qual modelo é usado](#qual-modelo-é-usado)). Se for o template de um modelo compartilhado, a barra de status avisa: as alterações valem para todos os laudos que usam aquele modelo |
+| **Template** (no menu, **Editar template**) | abre no Word/LibreOffice o `template.docx` usado pelo laudo, na mesma ordem do **Gerar laudo** (veja [Qual modelo é usado](#qual-modelo-é-usado)). Se for o template de um modelo compartilhado, a barra de status avisa: as alterações valem para todos os laudos que usam aquele modelo. Se não houver nenhum template, a janela oferece **Importar…** (escolher um `.docx` pronto) ou **Criar em branco**, e em seguida o abre |
 | **Tabelas** (no menu, **Editar tabelas**) | abre no Word/LibreOffice o `tabelas.docx` do laudo (veja [Tabelas prontas](#tabelas-prontas)). Se ele não existir, o laudo pergunta e cria um novo com os estilos do template |
 | **Agente de IA** (Ctrl+Shift+I) | abre, num painel da própria janela, o Claude Code, opencode ou Antigravity, já instruído a editar os textos e as legendas das fotos sem mexer nas marcações do laudo (veja [Edição com IA](#edição-com-ia)) |
+
+No menu **Laudo**, **Importar template…** copia um `.docx` do computador para dentro do `.lau`, como o template do laudo. Se o laudo já tiver um, a janela pergunta antes de substituí-lo. O arquivo original não é alterado, e a partir daí o template do laudo vale no lugar do modelo compartilhado. Se o template atual estiver aberto no Word/LibreOffice, feche-o antes.
 
 No menu **Arquivo** também ficam **Novo a partir de modelo…** e **Salvar como modelo…** (veja [Modelos compartilhados](#modelos-compartilhados)).
 
 No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado, a opção **Abrir laudo após gerar**, o tema (claro ou escuro), a fonte do editor de textos e a ferramenta de IA (veja [Configurações](#configurações)).
 
-No menu **Ferramentas → Reduzir imagens…** dá para reduzir imagens grandes de uma pasta, ou dentro de um `.docx`/`.odt`. No mesmo menu, **Integrar ao sistema…** e **Remover integração com o sistema…** fazem o mesmo que o `laudo install-desktop` (veja [Integração com o sistema](#integração-com-o-sistema)).
+As fotos são reduzidas sozinhas ao gerar o laudo, sem alterar os originais.
+
+No menu **Ferramentas**, **Integrar ao sistema…** e **Remover integração com o sistema…** fazem o mesmo que o `laudo install-desktop` (veja [Integração com o sistema](#integração-com-o-sistema)).
 
 A janela tem um tema claro e um escuro. Por padrão ela segue o do sistema, inclusive se ele mudar com o laudo aberto. Para usar sempre o mesmo, escolha **Claro** ou **Escuro** em **Tema**, nas preferências; a troca vale na hora.
 
@@ -694,7 +698,7 @@ Os comandos trabalham no `.lau` da pasta atual. Para usar outro, passe `--dir` c
 | `laudo init <nome>` | inicia um projeto a partir de um modelo compartilhado |
 | `laudo template <nome>` | seleciona um modelo compartilhado para a pasta |
 | `laudo reduce-images <origem> <destino> [--max N]` | reduz imagens: pasta → pasta, ou dentro de um `.docx`/`.odt`. Sem `--max`, pergunta o tamanho (padrão 450 px). Se o destino for igual à origem, os originais são sobrescritos |
-| `laudo install-desktop [--remove]` | integra o laudo ao sistema (ou desfaz, com `--remove`): arquivos `.lau` abertos com dois cliques, opção **Abrir no laudo** no menu de contexto deles (Dolphin, Nemo, Nautilus ou Explorador do Windows) e atalho **Laudo** no menu de aplicativos / Menu Iniciar. Veja [Integração com o sistema](#integração-com-o-sistema) |
+| `laudo install-desktop [--remove]` | integra o laudo ao sistema (ou desfaz, com `--remove`): arquivos `.lau` abertos com dois cliques e atalho **Laudo** no menu de aplicativos / Menu Iniciar. Veja [Integração com o sistema](#integração-com-o-sistema) |
 
 ### Integração com o sistema
 
@@ -707,19 +711,11 @@ laudo install-desktop
 A partir daí:
 
 - dois cliques num arquivo **`.lau`** o abrem no laudo;
-- ou clique com o botão direito no arquivo `.lau` e escolha **Abrir no laudo**. Funciona em:
-
-  | Gerenciador de arquivos | Onde aparece |
-  |---|---|
-  | **Dolphin** (KDE Plasma) | direto no menu |
-  | **Nemo** (Cinnamon / Linux Mint) | direto no menu |
-  | **Nautilus / Arquivos** (GNOME, Ubuntu) | direto no menu se o pacote `python3-nautilus` (ou `nautilus-python`) estiver instalado; sem ele, em **Scripts → Abrir no laudo** (aparece para qualquer arquivo, mas só abre `.lau`) |
-  | **Explorador de Arquivos** (Windows) | direto no menu (no Windows 11, em **Mostrar mais opções**) |
-
-  Se a opção não aparecer, feche e abra o gerenciador de arquivos (no GNOME: `nautilus -q`; no Cinnamon: `nemo -q`). No GNOME, se você instalar o `python3-nautilus` depois, execute a integração de novo para trocar o script pelo item direto no menu.
 - o **Laudo** aparece no menu de aplicativos (Linux, categoria Escritório) ou no **Menu Iniciar** (Windows). Aberto por ali, ele começa sem nenhum laudo; use **Arquivo → Abrir laudo…** ou **Novo laudo…**.
 
-Versões anteriores punham a opção no menu das pastas; ao integrar de novo, ela sai de lá.
+Versões anteriores também punham **Abrir no laudo** no menu do botão direito; ao integrar de novo, ele sai de lá. Em qualquer sistema, o gerenciador de arquivos continua mostrando o seu próprio **Abrir** para os `.lau`, como para qualquer arquivo.
+
+No Linux, se algo não aparecer logo, saia da sessão e entre de novo.
 
 Tudo abre a janela sem terminal. Se você reinstalar o laudo em outro lugar, execute o comando de novo. Para remover: **Ferramentas → Remover integração com o sistema…** ou `laudo install-desktop --remove`.
 

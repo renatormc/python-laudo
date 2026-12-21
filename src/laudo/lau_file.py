@@ -764,6 +764,24 @@ class LauFile:
                 self._save_documents_state({**self._documents_state(), name: digest(data)})
             return path
 
+    def import_document(self, name: str, source: Path) -> None:
+        """Put a copy of ``source`` in the ``.lau`` file as ``name`` (``template.docx``/``tabelas.docx``),
+        replacing the current one. Refused while the current one is open in Word."""
+        if not source.is_file():
+            raise ProjectFileError(f"Arquivo não encontrado: {source}")
+        if source.suffix.lower() != ".docx" or not zipfile.is_zipfile(source):
+            raise ProjectFileError(f"Não é um documento .docx: {source}")
+        data = source.read_bytes()
+        with write_lock:
+            copy = self.documents_dir / name
+            if copy.is_file() and _is_open_elsewhere(copy):
+                raise ProjectFileError(f"O {name} deste laudo está aberto no Word/LibreOffice. Feche-o e tente de novo.")
+            self.sync_documents()
+            self.update({name: data})
+            if copy.is_file():
+                self._write_copy(copy, data)
+                self._save_documents_state({**self._documents_state(), name: digest(data)})
+
     def close_documents(self) -> None:
         """Take the last changes and remove the copies that are not open in Word anymore."""
         with write_lock:

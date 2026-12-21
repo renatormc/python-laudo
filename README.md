@@ -30,14 +30,14 @@ Para atualizar depois: `pipx upgrade laudo`
    └── fotos/       # as suas fotos
    ```
 
-   Se você já tem um `template.docx`, coloque-o nessa pasta também.
+   Se você já tem um `template.docx`, importe-o em **Laudo → Importar template…** (ou coloque-o nessa pasta).
 
 3. Na janela, à esquerda, aparecem **Variáveis** (nome, tipo e valor de cada uma) e cada texto do laudo, todos guardados no `.lau`. Edite e salve com Ctrl+S; o **+** cria um texto novo. No texto, o clique com o botão direito insere fotos (`image`, `image_group`), tabelas, citações de fotos, variáveis e formatação.
    - **Imagens** — escreva as legendas das fotos, renomeie várias de uma vez e organize-as em grupos. Ali você também pode mover as fotos para dentro do `.lau`, para ter um arquivo só.
    - **Gerar laudo** — cria o `laudo.docx` (marque **PDF** para gerar `laudo.pdf`).
    - **Template** / **Tabelas** — abrem o `template.docx` e o `tabelas.docx` no Word/LibreOffice; o que você salvar volta para o `.lau` (se o `tabelas.docx` não existir, ele é criado com os estilos do template).
 
-Para abrir arquivos `.lau` com dois cliques (ou com o botão direito) e ter o programa no menu do sistema, use **Ferramentas → Integrar ao sistema…** (ou `laudo install-desktop`).
+Para abrir arquivos `.lau` com dois cliques e ter o programa no menu do sistema, use **Ferramentas → Integrar ao sistema…** (ou `laudo install-desktop`).
 
 Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{arquivo}` para incluir o nome do arquivo `.lau`, ou `{pasta}` para o da pasta, ex.: `laudo-{arquivo}`) e marcar **Abrir laudo após gerar** para o documento abrir sozinho no Word/LibreOffice.
 
@@ -107,7 +107,7 @@ Na janela, **Arquivo → Novo a partir de modelo…** faz o mesmo, e **Arquivo �
 | `laudo pack` | reúne num `.lau` os arquivos soltos na pasta (`.md`, `context.txt`, `.json`, `template.docx`, `tabelas.docx`) |
 | `laudo captions` | abre só o editor de imagens (legendas, nomes e grupos) |
 | `laudo config` | mostra ou altera as configurações (pasta de modelos, nome do arquivo gerado, abrir após gerar) |
-| `laudo install-desktop` | faz os arquivos `.lau` abrirem com dois cliques, adiciona **Abrir no laudo** ao menu de contexto deles e coloca o **Laudo** no menu de aplicativos / Menu Iniciar (Dolphin, Nemo, Nautilus e Windows) |
+| `laudo install-desktop` | faz os arquivos `.lau` abrirem com dois cliques e coloca o **Laudo** no menu de aplicativos / Menu Iniciar |
 | `laudo reduce-images fotos fotos` | reduz fotos grandes (você escolhe o tamanho máximo). **Sobrescreve os originais**: use outra pasta de destino para preservá-los |
 | `laudo --help` | lista todos os comandos e opções |
 

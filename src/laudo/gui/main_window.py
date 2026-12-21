@@ -11,12 +11,9 @@ from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QColor, QIcon,
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QComboBox,
     QDialog,
-    QDialogButtonBox,
     QDockWidget,
     QFileDialog,
-    QFormLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -36,9 +33,8 @@ from typing import TYPE_CHECKING
 
 from ..ai import SessionCheck
 from ..config import Config, config_path, default_compile_paths, load_config
-from ..errors import LaudoError
+from ..errors import LaudoError, TemplateNotFoundError
 from ..lau_file import LAU_SUFFIX, TEMPLATE_DOCX, LauFile, display_name, find_lau_files, is_lau
-from ..reduce import DEFAULT_RESOLUTION, RESOLUTION_CHOICES
 from ..globals.table_func import TABLES_FILENAME, create_tables_file
 from ..project_files import (
     copy_model_to_project,
@@ -50,6 +46,7 @@ from ..project_files import (
     read_template_name,
     save_project_as_model,
 )
+from ..recent import add_recent, clear_recent, recent_files, remove_recent
 from .agent_api import AgentApi, JsonDict, Reply, flag
 from .ai_panel import AiPanel
 from . import theme
@@ -155,88 +152,6 @@ class _Worker(QRunnable):
             self.signals.failed.emit(str(e) or type(e).__name__, traceback.format_exc())
         else:
             self.signals.finished.emit(result)
-
-
-class ReduceImagesDialog(QDialog):
-    def __init__(self, folder: Path, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setWindowTitle("Reduzir imagens")
-        self.setMinimumWidth(560)
-        self._folder = folder
-
-        form = QFormLayout()
-        fotos = folder / "fotos"  # (it does not exist when the photos are inside the .lau file)
-        default = str(fotos) if fotos.is_dir() else ""
-        self.source_edit = QLineEdit(default)
-        form.addRow("Origem:", self._path_row(self.source_edit, self._pick_source))
-        self.dest_edit = QLineEdit(default)
-        form.addRow("Destino:", self._path_row(self.dest_edit, self._pick_dest))
-        self.max_combo = QComboBox()
-        for r in RESOLUTION_CHOICES:
-            self.max_combo.addItem(f"{r}px", r)
-        self.max_combo.setCurrentIndex(RESOLUTION_CHOICES.index(DEFAULT_RESOLUTION))
-        form.addRow("Tamanho máximo:", self.max_combo)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self._accept)
-        buttons.rejected.connect(self.reject)
-
-        layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        layout.addWidget(buttons)
-
-    def _path_row(self, edit: QLineEdit, pick: Callable[[], None]) -> QWidget:
-        row = QWidget()
-        h = QHBoxLayout(row)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.addWidget(edit, 1)
-        folder_btn = QPushButton("Pasta…")
-        folder_btn.clicked.connect(lambda: self._pick_dir(edit))
-        h.addWidget(folder_btn)
-        file_btn = QPushButton("Arquivo…")
-        file_btn.clicked.connect(pick)
-        h.addWidget(file_btn)
-        return row
-
-    def _pick_dir(self, edit: QLineEdit) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Selecionar pasta", edit.text() or str(self._folder))
-        if path:
-            edit.setText(path)
-
-    def _pick_source(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Selecionar documento", str(self._folder), "Documentos (*.docx *.odt)"
-        )
-        if path:
-            self.source_edit.setText(path)
-            self.dest_edit.setText(path)
-
-    def _pick_dest(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Salvar documento como", self.dest_edit.text(), "Documentos (*.docx *.odt)"
-        )
-        if path:
-            self.dest_edit.setText(path)
-
-    def _accept(self) -> None:
-        if not self.source_edit.text().strip() or not self.dest_edit.text().strip():
-            QMessageBox.warning(self, "Reduzir imagens", "Informe origem e destino.")
-            return
-        self.accept()
-
-    @property
-    def source(self) -> Path:
-        return Path(self.source_edit.text().strip())
-
-    @property
-    def dest(self) -> Path:
-        return Path(self.dest_edit.text().strip())
-
-    @property
-    def max_resolution(self) -> int:
-        return int(self.max_combo.currentData())
 
 
 def _parse_caption_entry(name: str, data: dict[object, object]) -> tuple[str, str | None, str | None]:
@@ -404,6 +319,8 @@ class MainWindow(QMainWindow):
         self.template_action = a("Editar template", self._on_edit_template, icon="template", short="Template", busy=True,
                                  tip="Abre no Word/LibreOffice o template.docx usado por este laudo\n"
                                      "(o do próprio laudo ou, se não houver, o do modelo compartilhado)")
+        self.import_template_action = a("Importar template…", self._on_import_template, busy=True,
+                                        tip="Copia um .docx do computador para dentro deste laudo, como o template dele")
         self.tables_action = a("Editar tabelas", self._on_edit_tables, icon="tables", short="Tabelas", busy=True,
                                tip="Abre no Word/LibreOffice o tabelas.docx deste laudo (tabelas inseridas\n"
                                    "no texto com table(título)); se não existir, cria um com os estilos do template")
@@ -416,10 +333,8 @@ class MainWindow(QMainWindow):
                                      "seções, imagens, tabelas, referências e variáveis alteradas")
         self.ai_undo_action = a("Desfazer edição da IA", self._on_ai_undo, busy=True,
                                 tip="Volta os textos ao que eram no início da última sessão de IA")
-        self.reduce_action = a("&Reduzir imagens…", self._on_reduce, icon="reduce", busy=True,
-                               tip="reduce-images — reduz imagens de uma pasta ou dentro de um .docx/.odt")
         self.desktop_action = a("&Integrar ao sistema…", lambda: self._on_desktop(remove=False), busy=True,
-                                tip="install-desktop — abre arquivos .lau com dois cliques ou pelo menu de contexto e põe\n"
+                                tip="install-desktop — abre arquivos .lau com dois cliques e põe\n"
                                     "'Laudo' no menu de aplicativos / Menu Iniciar")
         self.desktop_remove_action = a("Remover integração com o sistema…", lambda: self._on_desktop(remove=True),
                                        busy=True, tip="install-desktop --remove")
@@ -428,7 +343,12 @@ class MainWindow(QMainWindow):
 
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu("&Arquivo")
-        file_menu.addActions([self.new_lau_action, self.open_action, self.import_action])
+        file_menu.addActions([self.new_lau_action, self.open_action])
+        self.recent_menu = file_menu.addMenu("Abrir &recentes")
+        self.recent_menu.setToolTipsVisible(True)
+        self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        self._busy_actions.append(self.recent_menu.menuAction())
+        file_menu.addAction(self.import_action)
         file_menu.addSeparator()
         file_menu.addActions([self.new_action, self.save_action])
         file_menu.addSeparator()
@@ -438,12 +358,10 @@ class MainWindow(QMainWindow):
         laudo_menu = menu_bar.addMenu("&Laudo")
         laudo_menu.addActions([self.gen_action, self.compile_action, self.captions_action, self.context_action])
         laudo_menu.addSeparator()
-        laudo_menu.addActions([self.template_action, self.tables_action])
+        laudo_menu.addActions([self.template_action, self.import_template_action, self.tables_action])
         laudo_menu.addSeparator()
         laudo_menu.addActions([self.ai_action, self.ai_check_action, self.ai_undo_action])
         tools_menu = menu_bar.addMenu("&Ferramentas")
-        tools_menu.addAction(self.reduce_action)
-        tools_menu.addSeparator()
         tools_menu.addActions([self.desktop_action, self.desktop_remove_action])
         settings_menu = menu_bar.addMenu("&Configurações")
         settings_menu.addAction(self.settings_action)
@@ -639,6 +557,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Erro ao abrir", str(e))
             return
         self._project_path = project
+        add_recent(project)
         os.chdir(project.parent)
         self.editor.setEnabled(True)
         self.pages.setCurrentIndex(1)
@@ -697,6 +616,32 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Abrir laudo", self._dialog_dir(), f"Laudos (*{LAU_SUFFIX})")
         if path:
             self._open_path(Path(path))
+
+    def _fill_recent_menu(self) -> None:
+        """Rebuilt every time it opens: other laudo windows also change the list."""
+        menu = self.recent_menu
+        menu.clear()
+        paths = [p for p in recent_files() if p != self._project_path]
+        for path in paths:
+            action = menu.addAction(f"{path.name}  —  {path.parent}".replace("&", "&&"))
+            action.setToolTip(str(path))
+            action.triggered.connect(lambda _checked=False, p=path: self._open_recent(p))
+        if paths:
+            menu.addSeparator()
+            menu.addAction("Limpar lista").triggered.connect(lambda _checked=False: clear_recent())
+        else:
+            menu.addAction("Nenhum laudo recente").setEnabled(False)
+
+    def _open_recent(self, path: Path) -> None:
+        if not path.is_file():
+            answer = QMessageBox.question(
+                self, "Abrir recentes", f"O arquivo não foi encontrado:\n{path}\n\nTirá-lo da lista de recentes?"
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                remove_recent(path)
+            return
+        if self._maybe_save():
+            self._open_path(path)
 
     def _on_new_lau(self) -> None:
         if not self._maybe_save():
@@ -1029,14 +974,18 @@ class MainWindow(QMainWindow):
             return
         from ..template import get_template
 
+        store = LauFile(project)
         try:
-            LauFile(project).editable_document(TEMPLATE_DOCX)  # packs a loose one
-            path = get_template("template", project)
+            store.editable_document(TEMPLATE_DOCX)  # packs a loose one
+            try:
+                path = get_template("template", project)
+            except TemplateNotFoundError:
+                if not self._add_missing_template(project):
+                    return
+                store.editable_document(TEMPLATE_DOCX)
+                path = get_template("template", project)
         except (LaudoError, OSError) as e:
-            QMessageBox.warning(
-                self, "Editar template",
-                f"{e}\n\nColoque um template.docx na pasta do laudo ou selecione um modelo compartilhado.",
-            )
+            QMessageBox.warning(self, "Editar template", str(e))
             return
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             QMessageBox.critical(self, "Editar template", f"Não foi possível abrir:\n{path}")
@@ -1050,6 +999,59 @@ class MainWindow(QMainWindow):
             self.status_label.setText(
                 f"Template compartilhado aberto: {path} — as alterações valem para todos os laudos que o usam"
             )
+
+    def _add_missing_template(self, project: Path) -> bool:
+        """The laudo has no template: offer to import one or create a blank one. False if none was added."""
+        from ..template import blank_template
+
+        model = read_template_name(project)
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Editar template")
+        box.setText("Este laudo ainda não tem um template.")
+        box.setInformativeText(
+            (f"O template do modelo compartilhado \"{model}\" também não foi encontrado.\n\n" if model else "")
+            + "Importe um documento do Word (.docx) já pronto ou crie um novo em branco."
+        )
+        import_btn = box.addButton("Importar…", QMessageBox.ButtonRole.AcceptRole)
+        blank_btn = box.addButton("Criar em branco", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(import_btn)
+        box.exec()
+        if box.clickedButton() is import_btn:
+            return self._import_template(project)
+        if box.clickedButton() is blank_btn:
+            LauFile(project).update({TEMPLATE_DOCX: blank_template()})
+            return True
+        return False
+
+    def _on_import_template(self) -> None:
+        project = self._project()
+        if project is not None:
+            self._import_template(project)
+
+    def _import_template(self, project: Path) -> bool:
+        """Ask for a ``.docx`` and make it the template; False if cancelled or refused."""
+        title = "Importar template"
+        path, _ = QFileDialog.getOpenFileName(self, title, self._dialog_dir(), "Documentos do Word (*.docx)")
+        if not path:
+            return False
+        source = Path(path)
+        store = LauFile(project)
+        try:
+            if store.document_path(TEMPLATE_DOCX) is not None:
+                answer = QMessageBox.question(
+                    self, title, f"Este laudo já tem um template. Substituí-lo por {source.name}?"
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return False
+            store.import_document(TEMPLATE_DOCX, source)
+        except (LaudoError, OSError) as e:
+            QMessageBox.critical(self, title, str(e))
+            return False
+        self.editor.reload_from_disk()
+        self.status_label.setText(f"Template importado para o {project.name}: {source.name}")
+        return True
 
     def _on_edit_tables(self) -> None:
         title = "Editar tabelas"
@@ -1202,12 +1204,11 @@ class MainWindow(QMainWindow):
         self.status_label.setText("Edição da IA desfeita: " + (", ".join(map(display_name, restored)) or "nada mudou"))
 
     def _on_desktop(self, remove: bool) -> None:
-        from ..desktop import MENU_LABEL, install_desktop
+        from ..desktop import install_desktop
 
         title = "Integração com o sistema"
         what = (
-            f"• Arquivos .lau abertos com dois cliques\n• \"{MENU_LABEL}\" no menu de contexto dos arquivos .lau"
-            + (" (Dolphin, Nemo e Nautilus)" if sys.platform.startswith("linux") else "")
+            "• Arquivos .lau abertos com dois cliques"
             + "\n• \"Laudo\" no menu de aplicativos" + (" / Menu Iniciar" if sys.platform == "win32" else "")
         )
         question = f"Remover do sistema:\n{what}?" if remove else f"Adicionar ao sistema:\n{what}?"
@@ -1223,31 +1224,11 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, title, f"Integração removida:\n{files}")
         else:
             hint = (
-                "\n\nSe a opção não aparecer no gerenciador de arquivos, feche e abra ele de novo "
-                "(no GNOME: nautilus -q)."
+                "\n\nSe os dois cliques ou o menu não funcionarem logo, saia da sessão e entre de novo."
                 if sys.platform.startswith("linux") else ""
             )
             QMessageBox.information(self, title, f"Integração instalada:\n{files}{hint}")
         self.status_label.setText("Integração removida." if remove else "Integração com o sistema instalada.")
-
-    def _on_reduce(self) -> None:
-        project = self._project()
-        if project is None:
-            return
-        dlg = ReduceImagesDialog(project.parent, self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        source = dlg.source if dlg.source.is_absolute() else project.parent / dlg.source
-        dest = dlg.dest if dlg.dest.is_absolute() else project.parent / dlg.dest
-        max_resolution = dlg.max_resolution
-
-        def task() -> str:
-            from ..reduce import reduce_images
-
-            reduce_images(source, dest, max_resolution=max_resolution)
-            return f"Imagens reduzidas ({max_resolution}px) salvas em:\n{dest}"
-
-        self._run_task("Reduzir imagens", task, after=lambda text: self._notify("Reduzir imagens", text))
 
     # ------------------------------------------------------------ agent API
     def _setup_agent_api(self) -> None:

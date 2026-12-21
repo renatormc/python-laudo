@@ -1,6 +1,5 @@
 """``Project``: object-oriented facade over a ``.lau`` file, for library use."""
 
-import zipfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -66,11 +65,7 @@ class Project:
         self._set_document(TABLES_DOCX, Path(source))
 
     def _set_document(self, name: str, source: Path) -> None:
-        if not source.is_file():
-            raise LaudoError(f"Arquivo não encontrado: {source}")
-        if source.suffix.lower() != ".docx" or not zipfile.is_zipfile(source):
-            raise LaudoError(f"Não é um documento .docx: {source}")
-        LauFile(self.path).update({name: source.read_bytes()})
+        LauFile(self.path).import_document(name, source)
 
     def variables(self) -> dict[str, JsonValue]:
         """``{name: value}`` of the variables."""

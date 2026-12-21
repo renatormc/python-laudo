@@ -348,3 +348,24 @@ def test_generating_leaves_nothing_in_the_folder(tmp_path: Path) -> None:
     Image.new("RGB", (900, 900)).save(tmp_path / "fotos" / "sala.png")
     thumb = Path(_first_paragraph(Project(tmp_path).generate()))
     assert thumb.is_file() and sorted(p.name for p in tmp_path.iterdir()) == ["caso.lau", "fotos", "laudo.docx"]
+
+
+def test_import_document_replaces_the_current_one(tmp_path: Path) -> None:
+    source = tmp_path / "Meu modelo.docx"
+    source.write_bytes(_docx("importado"))
+    store = LauFile(tmp_path / "caso.lau")
+    store.update({"a.md": "x", "template.docx": _docx("v1")})
+    copy = store.editable_document("template.docx")
+    assert copy is not None
+
+    lock = copy.parent / "~$mplate.docx"
+    lock.write_bytes(b"")
+    with pytest.raises(LaudoError, match="aberto"):
+        store.import_document("template.docx", source)
+    lock.unlink()
+    copy.write_bytes(b"PK metade")  # a broken leftover copy must not win over the import
+    store.import_document("template.docx", source)
+    path = store.document_path("template.docx")
+    assert path is not None and _first_paragraph(path) == "importado"
+    assert store.sync_documents().updated == [] and store.names() == ["a.md"]
+    assert source.is_file()

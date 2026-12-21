@@ -63,7 +63,7 @@ def _cmd_install() -> None:
 def _cmd_install_desktop(remove: bool) -> None:
     from importlib.util import find_spec
 
-    from .desktop import MENU_LABEL, install_desktop
+    from .desktop import install_desktop
 
     if not remove and find_spec("PySide6") is None:
         raise LaudoError(GUI_MISSING)
@@ -71,13 +71,11 @@ def _cmd_install_desktop(remove: bool) -> None:
     if remove:
         print("Desktop integration removed:")
     else:
-        print(f"Desktop integration installed: .lau files (double click and context menu '{MENU_LABEL}') "
-              "and application menu entry 'Laudo':")
+        print("Desktop integration installed: .lau files (double click) and application menu entry 'Laudo':")
     for location in locations:
         print(f"  {location}")
     if not remove and sys.platform.startswith("linux"):
-        print("If something does not show up, restart the file manager (Dolphin: 'kbuildsycoca6'; "
-              "Nautilus: 'nautilus -q'; Nemo: 'nemo -q') or log out and in.")
+        print("If something does not show up, log out and in.")
 
 
 def _enter_dir(project: Path | None) -> Path:
@@ -388,8 +386,7 @@ def main() -> None:
 
     desk_p = sub.add_parser(
         "install-desktop",
-        help="Integrate with the desktop: open .lau files with a double click or 'Abrir no laudo' in their context menu "
-             "(Dolphin, Nemo, Nautilus or Windows Explorer), "
+        help="Integrate with the desktop: open .lau files with a double click, "
              "and 'Laudo' entry in the application/Start menu.",
     )
     desk_p.add_argument("--remove", action="store_true", help="Remove the desktop integration instead")

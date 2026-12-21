@@ -466,3 +466,130 @@ def test_window_leaves_only_the_lau_file(tmp_path: Path, qapp, monkeypatch: pyte
     assert [p.name for p in tmp_path.iterdir()] == ["caso.lau"]
     current = lau.document_path("template.docx")
     assert current is not None and Document(str(current)).paragraphs[-1].text == "editado"
+
+
+def test_gui_import_template(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    from docx import Document
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+
+    source = tmp_path / "Meu modelo.docx"
+    store = LauFile(tmp_path / "caso.lau")
+    store.update({"a.md": "x"})
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(source), ""))
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: answers.pop(0))
+    window = MainWindow(store.path)
+    try:
+        for text, expected in (("v1", "v1"), ("v2", "v1"), ("v3", "v3")):  # new, refused, replaced
+            doc = Document()
+            doc.add_paragraph(text)
+            doc.save(str(source))
+            window._on_import_template()
+            path = store.document_path("template.docx")
+            assert path is not None and Document(str(path)).paragraphs[0].text == expected
+        assert answers == []
+    finally:
+        window.agent_api.stop()
+        window.close()
+
+
+def test_gui_open_recent(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+    from laudo.recent import MAX_RECENT, add_recent, recent_files
+
+    a, b = tmp_path / "a & b.lau", tmp_path / "b.lau"
+    LauFile(a).create()
+    LauFile(b).create()
+    asked: list[str] = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *x: asked.append(x[2]) or QMessageBox.StandardButton.Yes)
+    window = MainWindow(a)
+
+    def labels() -> list[str]:
+        window._fill_recent_menu()
+        return [x.text() for x in window.recent_menu.actions() if not x.isSeparator()]
+
+    try:
+        assert labels() == ["Nenhum laudo recente"]  # the open one is not offered
+        window._open_path(b)
+        assert recent_files() == [b, a]
+        assert labels() == [f"a && b.lau  —  {tmp_path}", "Limpar lista"]
+        window.recent_menu.actions()[0].trigger()
+        assert window._project_path == a and recent_files() == [a, b]
+
+        b.unlink()
+        window._open_recent(b)
+        assert "não foi encontrado" in asked[-1]
+        assert window._project_path == a and recent_files() == [a]
+
+        for i in range(MAX_RECENT + 3):
+            add_recent(tmp_path / f"{i}.lau")
+        assert len(recent_files()) == MAX_RECENT
+        labels()
+        window.recent_menu.actions()[-1].trigger()
+        assert recent_files() == []
+    finally:
+        window.agent_api.stop()
+        window.close()
+
+
+def test_recent_list_ignores_a_broken_file(isolated_home: Path, tmp_path: Path) -> None:
+    from laudo.recent import add_recent, recent_files
+
+    stored = isolated_home / ".config" / "laudo" / "recentes.json"
+    stored.parent.mkdir(parents=True)
+    stored.write_text("{quebrado", encoding="utf-8")
+    assert recent_files() == []
+    add_recent(tmp_path / "a.lau")
+    assert recent_files() == [tmp_path / "a.lau"]
+
+
+def test_gui_edit_template_offers_to_add_a_missing_one(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    from docx import Document
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+
+    source = tmp_path / "Meu modelo.docx"
+    doc = Document()
+    doc.add_paragraph("importado")
+    doc.save(str(source))
+    opened: list[Path] = []
+    picked = [""]
+    click = [""]
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())) or True)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (picked[0], ""))
+    monkeypatch.setattr(QMessageBox, "exec", lambda _box: 0)
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda box: next((b for b in box.buttons() if b.text() == click[0]), None)
+    )
+
+    def run(name: str, button: str, file: str = "") -> LauFile:
+        store = LauFile(tmp_path / name)
+        store.create()
+        click[0], picked[0] = button, file
+        window = MainWindow(store.path)
+        try:
+            window._on_edit_template()
+        finally:
+            window.agent_api.stop()
+            window.close()
+        return store
+
+    for button in ("", "Importar…"):  # cancelled in the message, then in the file dialog
+        store = run(f"cancelado{len(button)}.lau", button)
+        assert opened == [] and store.document_path("template.docx") is None
+
+    store = run("branco.lau", "Criar em branco")
+    path = store.document_path("template.docx")
+    assert path is not None and [p.text for p in Document(str(path)).paragraphs] == []
+    assert opened.pop() == store.documents_dir / "template.docx"
+
+    store = run("importado.lau", "Importar…", str(source))
+    path = store.document_path("template.docx")
+    assert path is not None and Document(str(path)).paragraphs[0].text == "importado"
+    assert opened.pop() == store.documents_dir / "template.docx"

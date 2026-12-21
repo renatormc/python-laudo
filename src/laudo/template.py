@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 
 from laudo.config import Config, load_config
@@ -7,6 +8,19 @@ from laudo.project_files import read_template_name
 
 
 BUILTIN_TEMPLATES_DIR = Path(__file__).parent / "templates"
+
+
+def blank_template() -> bytes:
+    """An empty A4 ``.docx``, to start a new template from."""
+    from docx import Document
+    from docx.shared import Mm
+
+    doc = Document()
+    section = doc.sections[0]
+    section.page_width, section.page_height = Mm(210), Mm(297)
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    return buffer.getvalue()
 
 
 def get_template(name: str, workdir: Path, config: Config | None = None) -> Path:
