@@ -72,12 +72,12 @@ class _VarRow(QWidget):
         self.bool_combo = _Combo()
         self.bool_combo.addItems(["Não", "Sim"])
         describe_btn = QToolButton()
-        describe_btn.setIcon(theme.icon("note", "muted"))
-        theme.set_role(describe_btn, "flat")
+        describe_btn.setIcon(theme.icon("note"))
+        describe_btn.setAutoRaise(True)
         describe_btn.setToolTip("Descrição da variável")
         remove_btn = QToolButton()
-        remove_btn.setIcon(theme.icon("trash", "muted"))
-        theme.set_role(remove_btn, "flat")
+        remove_btn.setIcon(theme.icon("trash"))
+        remove_btn.setAutoRaise(True)
         remove_btn.setToolTip("Remover variável")
         self.note = theme.WrapLabel()
         self.note.setTextFormat(Qt.TextFormat.PlainText)
@@ -219,7 +219,7 @@ class _VarRow(QWidget):
     def show_error(self, error: tuple[QWidget, str] | None) -> None:
         for field in (self.name_edit, self.line_edit, self.multi_edit):
             wrong = error is not None and error[0] is field
-            theme.set_state(field, "invalid", wrong)
+            theme.set_invalid(field, wrong)
             field.setToolTip(error[1] if error is not None and wrong else "")
 
 
@@ -245,13 +245,11 @@ class VariablesForm(QWidget):
         header.addStretch(1)
         for btn in (self.fill_btn, self.edit_btn):
             btn.setCheckable(True)
-            theme.set_role(btn, "pill")
             modes.addButton(btn)
             header.addWidget(btn)
         self.edit_btn.toggled.connect(self.set_editing)
 
         self._rows_widget = QWidget()
-        self._rows_widget.setObjectName("rows")
         self._rows_layout = QVBoxLayout(self._rows_widget)
         self._rows_layout.setContentsMargins(0, 0, 8, 0)
         self._rows_layout.setSpacing(8)

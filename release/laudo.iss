@@ -44,7 +44,7 @@ Type: filesandordirs; Name: "{app}\_internal"
 Source: "..\dist\laudo\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-; Same shortcut and registry keys as desktop.py (Ferramentas > Integrar ao sistema).
+; Same shortcut name and registry keys that versions up to 0.6.1 created from the window.
 Name: "{autoprograms}\Laudo"; Filename: "{app}\laudo.exe"; Comment: "Editor de laudos"
 Name: "{autodesktop}\Laudo"; Filename: "{app}\laudo.exe"; Tasks: desktopicon
 

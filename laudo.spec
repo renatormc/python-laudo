@@ -40,7 +40,7 @@ if not WINDOWS:
     a.binaries = [b for b in a.binaries if not Path(b[0]).name.startswith(HOST_LIBRARIES)]
 
 pyz = PYZ(a.pure)
-ICON = "src/laudo/gui/assets/icon.png"  # converted to .ico with Pillow
+ICON = "build/laudo.ico"  # made by release/build.py
 
 # No console: errors before the window opens are shown in a dialog by PyInstaller.
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="laudo", console=False, upx=False,

@@ -3,7 +3,7 @@
 from PySide6.QtCore import QRegularExpression
 from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextDocument
 
-# rule name -> (color on light theme, color on dark theme)
+# rule name -> (color on light background, color on dark background)
 _COLORS: dict[str, tuple[str, str]] = {
     "heading": ("#1565c0", "#64b5f6"),
     "list": ("#e65100", "#ffa726"),

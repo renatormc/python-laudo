@@ -92,15 +92,13 @@ def test_parse_bool_invalid():
         parse_value("open_after_gen", "talvez")
 
 
-def test_theme_config():
-    from laudo.config import parse_value
-
-    assert Config().theme == "sistema"
-    assert parse_value("theme", "Escuro") == "escuro" and parse_value("theme", "") == "sistema"
-    with pytest.raises(LaudoError, match="Tema inválido"):
-        parse_value("theme", "azul")
-    with pytest.raises(LaudoError):
-        save_config(Config(theme="azul"))
+def test_theme_of_older_versions_is_ignored():
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"theme": "escuro", "output_name": "x"}', encoding="utf-8")
+    assert load_config() == Config(output_name="x")
+    save_config(load_config())
+    assert "theme" not in path.read_text(encoding="utf-8")
 
 
 def test_editor_font_config_and_validation():

@@ -12,39 +12,31 @@ def qapp(monkeypatch: pytest.MonkeyPatch):
     return QApplication.instance() or QApplication([])
 
 
-@pytest.mark.parametrize("dark", [False, True])
-def test_theme_applies(qapp, dark: bool) -> None:
+def _palette(dark: bool):
+    from PySide6.QtGui import QColor, QPalette
+
+    return QPalette(QColor("#202020" if dark else "#f0f0f0"))  # Qt derives the other colors
+
+
+def test_icons(qapp) -> None:
     from laudo.gui import theme
 
-    try:
-        theme.apply_theme(qapp, "escuro" if dark else "claro")
-        assert theme.colors() is (theme.DARK if dark else theme.LIGHT)
-        assert "$" not in qapp.styleSheet()
-        for path in theme.ICONS_DIR.glob("*.svg"):
-            assert not theme.icon(path.stem).isNull()
-    finally:
-        theme.apply_theme(qapp, "claro")
-        qapp.setStyleSheet("")
+    for path in theme.ICONS_DIR.glob("*.svg"):
+        assert not theme.icon(path.stem).isNull()
 
 
-def test_theme_changes_with_the_window_open(qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from PySide6.QtWidgets import QDialog
+def test_look_of_the_system_is_kept(qapp, tmp_path: Path) -> None:
+    from PySide6.QtGui import QPalette
 
-    from laudo.config import Config, load_config
     from laudo.gui import theme
     from laudo.gui.main_window import MainWindow
-    from laudo.gui.settings_dialog import SettingsDialog
     from laudo.lau_file import LauFile
 
     lau = LauFile(tmp_path / "caso.lau")
     lau.update({"a.md": "# Título\n"})
-    theme.apply_theme(qapp, "claro")
+    before, style = QPalette(qapp.palette()), qapp.style().objectName()
+    qapp.setPalette(_palette(dark=False))
     window = MainWindow(lau.path)
-
-    def choose_dark(dialog: SettingsDialog) -> int:
-        dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData("escuro"))
-        dialog._save()
-        return QDialog.DialogCode.Accepted
 
     def heading() -> str:
         block = window.editor._entries[0].document.firstBlock()
@@ -53,32 +45,24 @@ def test_theme_changes_with_the_window_open(qapp, tmp_path: Path, monkeypatch: p
         return char_format.foreground().color().name()
 
     try:
+        window.show()
         qapp.processEvents()
-        add, before = window.editor.vars_form.add_btn, heading()
-        item = window.editor.list.item(0)
-        assert add.icon().cacheKey() == theme.icon("plus").cacheKey()
-        window.show()  # Qt keeps the font of this moment and brings it back with a new style sheet
-        window.editor.list.setCurrentRow(2)
+        assert not qapp.styleSheet() and qapp.style().objectName() == style
+        add, item = window.editor.vars_form.add_btn, window.editor.list.item(0)
+        light_heading, light_icon = heading(), add.icon().cacheKey()
+        assert light_icon == theme.icon("plus").cacheKey()
+
+        qapp.setPalette(_palette(dark=True))  # the system changes its colors
         qapp.processEvents()
-        window._apply_editor_font(Config(editor_font="Georgia", editor_font_size=17))
-        for mode in ("escuro", "claro"):
-            theme.apply_theme(qapp, mode)
-            qapp.processEvents()
-            document = window.editor._entries[0].document
-            for font in (window.editor.text_page.editor.font(), document.defaultFont()):
-                assert (font.family(), font.pointSize()) == ("Georgia", 17)
-        monkeypatch.setattr(SettingsDialog, "exec", choose_dark)
-        window._on_settings()
-        assert load_config().theme == "escuro" and theme.is_dark()
-        assert add.icon().cacheKey() == theme.icon("plus").cacheKey()
-        assert item.icon().cacheKey() == theme.icon("vars", "muted").cacheKey()
-        assert heading() != before
+        assert theme.is_dark()
+        assert add.icon().cacheKey() == theme.icon("plus").cacheKey() != light_icon
+        assert item.icon().cacheKey() == theme.icon("vars").cacheKey()
+        assert heading() != light_heading
         assert not window.editor.is_dirty()  # coloring again is not an edit
     finally:
         window.agent_api.stop()
         window.close()
-        theme.apply_theme(qapp, "claro")
-        qapp.setStyleSheet("")
+        qapp.setPalette(before)
 
 
 @pytest.mark.parametrize("size", [9, 13, 18])

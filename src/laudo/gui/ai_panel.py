@@ -28,7 +28,6 @@ class AiPanel(QWidget):
         self.tool_combo = QComboBox()
         self.tool_combo.setToolTip("Agente usado nesta pasta (Configurações → Preferências define o padrão)")
         self.start_button = QPushButton("Iniciar")
-        theme.set_role(self.start_button, "primary")
         self.start_button.clicked.connect(self._on_button)
         self.status = QLabel()
         theme.set_role(self.status, "muted")

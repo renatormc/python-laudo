@@ -13,7 +13,6 @@ Tudo o que dá para fazer com o laudo, da estrutura da pasta a cada filtro dispo
 - [Modelos](#modelos)
 - [Filtros](#filtros)
 - [Funções](#funções)
-- [Integração com o sistema](#integração-com-o-sistema)
 - [Solução de problemas](#solução-de-problemas)
 
 ---
@@ -65,7 +64,7 @@ Versões anteriores do laudo não abrem arquivos `.lau`. Se outras pessoas traba
 
 ## Janela principal
 
-Abra um laudo com dois cliques no arquivo `.lau` (depois da [integração com o sistema](#integração-com-o-sistema)), em **Arquivo → Abrir laudo…** (Ctrl+O), em **Arquivo → Abrir recentes** (os últimos 10 laudos abertos; **Limpar lista** esvazia a lista, sem apagar nenhum laudo). Para começar um laudo, use **Arquivo → Novo laudo…** (Ctrl+Shift+N) e escolha onde salvar o `.lau`. Se já houver ali uma pasta `fotos/` com fotos, o laudo pergunta se deve movê-las para dentro do arquivo.
+Abra um laudo com dois cliques no arquivo `.lau` (no Linux, depois de [associar os arquivos ao programa](install.md#menu-do-sistema-e-arquivos-lau)), em **Arquivo → Abrir laudo…** (Ctrl+O), em **Arquivo → Abrir recentes** (os últimos 10 laudos abertos; **Limpar lista** esvazia a lista, sem apagar nenhum laudo). Para começar um laudo, use **Arquivo → Novo laudo…** (Ctrl+Shift+N) e escolha onde salvar o `.lau`. Se já houver ali uma pasta `fotos/` com fotos, o laudo pergunta se deve movê-las para dentro do arquivo.
 
 O comando `laudo` dentro de uma pasta abre o `.lau` que estiver ali; se houver mais de um, o laudo pergunta qual.
 
@@ -110,13 +109,11 @@ No menu **Laudo**, **Importar template…** copia um `.docx` do computador para 
 
 No menu **Arquivo**, **Abrir pasta do laudo** abre no gerenciador de arquivos a pasta onde está o `.lau` (com os documentos gerados e, se houver, a pasta `fotos/`). Ali também ficam **Novo a partir de modelo…** e **Salvar como modelo…** (veja [Modelos compartilhados](#modelos-compartilhados)).
 
-No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado, a opção **Abrir laudo após gerar**, o tema (claro ou escuro), a fonte do editor de textos e a ferramenta de IA (veja [Configurações](#configurações)).
+No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado, a opção **Abrir laudo após gerar**, a fonte do editor de textos e a ferramenta de IA (veja [Configurações](#configurações)).
 
 As fotos são reduzidas sozinhas ao gerar o laudo, sem alterar os originais.
 
-No menu **Ferramentas**, **Integrar ao sistema…** e **Remover integração com o sistema…** cuidam do atalho no menu e da abertura dos `.lau` com dois cliques (veja [Integração com o sistema](#integração-com-o-sistema)).
-
-A janela tem um tema claro e um escuro. Por padrão ela segue o do sistema, inclusive se ele mudar com o laudo aberto. Para usar sempre o mesmo, escolha **Claro** ou **Escuro** em **Tema**, nas preferências; a troca vale na hora.
+A janela usa a aparência e as cores do sistema operacional, inclusive se elas mudarem com o laudo aberto.
 
 **Ajuda → Guia do usuário** (tecla F1) abre este guia no navegador.
 
@@ -550,7 +547,6 @@ As configurações valem para todos os projetos e ficam no arquivo `~/.config/la
 | `open_after_gen` | `false` | **Abrir laudo após gerar**: abre o arquivo no programa padrão do sistema (Word, LibreOffice, leitor de PDF…) depois de **Gerar laudo** ou **Substituir referências**. |
 | `editor_font` | (vazio) | **Fonte do editor** de textos (`.md`), por exemplo `Cascadia Code` ou `Georgia`. Vazio usa a fonte monoespaçada padrão do sistema |
 | `editor_font_size` | `0` | **Tamanho da fonte do editor** em pontos (`6` a `72`). `0` usa o tamanho padrão do sistema |
-| `theme` | `sistema` | **Tema** da janela: `claro`, `escuro` ou `sistema` (igual ao do sistema) |
 | `check_updates` | `true` | **Verificar atualizações ao abrir**: consulta no GitHub, no máximo uma vez por dia, se há uma versão nova (só no programa pronto) |
 
 Exemplo: com `output_name` = `laudo-{pasta}`, gerar o laudo na pasta `caso-123` cria `laudo-caso-123.docx`. Na [pós-edição](#pós-edição), o resultado de **Substituir referências** fica em `laudo-caso-123-final.docx`.
@@ -645,21 +641,6 @@ Chame-as no modelo como `{{ funcao(argumentos) }}`.
 | `caption` | `caption("Foto", p.refname, p.caption)` | `${Foto\|sala} - legenda` (numerado depois) |
 | `join_path` | `join_path("fotos", "a.jpg")` | junta partes de um caminho |
 | `subdoc`, `image` | veja [Modelos](#modelos) | |
-
-## Integração com o sistema
-
-Na janela, use **Ferramentas → Integrar ao sistema…**.
-
-A partir daí:
-
-- dois cliques num arquivo **`.lau`** o abrem no laudo;
-- o **Laudo** aparece no menu de aplicativos (Linux, categoria Escritório) ou no **Menu Iniciar** (Windows). Aberto por ali, ele começa sem nenhum laudo; use **Arquivo → Abrir laudo…** ou **Novo laudo…**.
-
-Versões anteriores também punham **Abrir no laudo** no menu do botão direito; ao integrar de novo, ele sai de lá. Em qualquer sistema, o gerenciador de arquivos continua mostrando o seu próprio **Abrir** para os `.lau`, como para qualquer arquivo.
-
-No Linux, se algo não aparecer logo, saia da sessão e entre de novo.
-
-Se você mudar o programa de lugar, integre de novo. Para remover: **Ferramentas → Remover integração com o sistema…**.
 
 ## Solução de problemas
 

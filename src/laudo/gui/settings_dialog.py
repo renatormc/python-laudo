@@ -27,9 +27,6 @@ from ..config import (
     FOLDER_PLACEHOLDER,
     MAX_EDITOR_FONT_SIZE,
     MIN_EDITOR_FONT_SIZE,
-    THEME_DARK,
-    THEME_LIGHT,
-    THEME_SYSTEM,
     Config,
     config_path,
     output_stem,
@@ -89,12 +86,6 @@ class SettingsDialog(QDialog):
         self.updates_check.setToolTip("No máximo uma vez por dia, consulta no GitHub se há uma versão nova do laudo")
         self.updates_check.setChecked(config.check_updates)
         form.addRow("", self.updates_check)
-
-        self.theme_combo = QComboBox()
-        for name, label in ((THEME_SYSTEM, "Igual ao do sistema"), (THEME_LIGHT, "Claro"), (THEME_DARK, "Escuro")):
-            self.theme_combo.addItem(label, name)
-        self.theme_combo.setCurrentIndex(max(self.theme_combo.findData(config.theme), 0))
-        form.addRow("Tema:", self.theme_combo)
 
         self._default_font = default_editor_font()
         self._font_family = config.editor_font.strip()
@@ -212,7 +203,6 @@ class SettingsDialog(QDialog):
             open_after_gen=self.open_check.isChecked(),
             editor_font=self._font_family,
             editor_font_size=self._font_size,
-            theme=self.theme_combo.currentData(),
             check_updates=self.updates_check.isChecked(),
             ai_tool=self.ai_combo.currentData(),
             ai_command=self.ai_command_edit.text().strip(),

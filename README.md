@@ -26,7 +26,7 @@ O [guia de instalação](https://github.com/renatormc/python-laudo/blob/main/doc
    - **Gerar laudo** — cria o `laudo.docx` (marque **PDF** para gerar `laudo.pdf`).
    - **Template** / **Tabelas** — abrem o `template.docx` e o `tabelas.docx` no Word/LibreOffice; o que você salvar volta para o `.lau` (se o `tabelas.docx` não existir, ele é criado com os estilos do template).
 
-Para abrir arquivos `.lau` com dois cliques e ter o programa no menu do sistema, use **Ferramentas → Integrar ao sistema…**.
+No Windows, o instalador já põe o programa no Menu Iniciar e faz os arquivos `.lau` abrirem com dois cliques. No Linux, veja [Menu do sistema e arquivos `.lau`](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#menu-do-sistema-e-arquivos-lau).
 
 Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{arquivo}` para incluir o nome do arquivo `.lau`, ou `{pasta}` para o da pasta, ex.: `laudo-{arquivo}`) e marcar **Abrir laudo após gerar** para o documento abrir sozinho no Word/LibreOffice.
 

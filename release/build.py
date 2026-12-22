@@ -3,8 +3,8 @@
 - Linux: ``dist/laudo-linux-x86_64.AppImage``
 - Windows: ``dist/laudo-windows-x86_64-setup.exe`` (needs Inno Setup 6)
 
-Usage: ``uv run python release/build.py``. The names have no version on purpose: the desktop
-integration points to the file, so replacing it with a newer one keeps it working.
+Usage: ``uv run python release/build.py``. The names have no version on purpose: the menu entry
+of the user points to the file, so replacing it with a newer one keeps it working.
 """
 
 import hashlib
@@ -68,11 +68,18 @@ def inno_setup() -> str:
     sys.exit("Inno Setup 6 not found: https://jrsoftware.org/isdl.php")
 
 
-def build_installer() -> Path:
+def windows_icon() -> None:
+    """``build/laudo.ico``, for laudo.exe (laudo.spec) and the installer. Bitmaps, not the PNGs Pillow writes
+    by default: parts of Windows do not show small icons stored as PNG."""
     from PIL import Image
 
+    BUILD.mkdir(exist_ok=True)
+    sizes = [(s, s) for s in (16, 20, 24, 32, 40, 48, 64, 256)]
     with Image.open(ROOT / "src" / "laudo" / "gui" / "assets" / "icon.png") as icon:
-        icon.save(BUILD / "laudo.ico", sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
+        icon.save(BUILD / "laudo.ico", sizes=sizes, bitmap_format="bmp")
+
+
+def build_installer() -> Path:
     with (ROOT / "pyproject.toml").open("rb") as f:
         version = tomllib.load(f)["project"]["version"]
     subprocess.run([inno_setup(), "/Qp", f"/DAppVersion={version}", str(ROOT / "release" / "laudo.iss")], check=True)
@@ -80,6 +87,8 @@ def build_installer() -> Path:
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        windows_icon()
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "laudo.spec"], cwd=ROOT, check=True)
     output = build_installer() if sys.platform == "win32" else build_appimage()
     print(f"Built {output} ({output.stat().st_size / 1e6:.0f} MB)")

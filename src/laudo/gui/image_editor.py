@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import cast
 
 from PySide6.QtCore import QFile, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QKeySequence, QMouseEvent, QPixmap, QShortcut
+from PySide6.QtGui import QBrush, QColor, QKeySequence, QMouseEvent, QPainter, QPaintEvent, QPalette, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -77,7 +77,7 @@ class _ImageCard(QFrame):
         layout = QVBoxLayout()
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(7)
-        self.setObjectName("card")
+        self.setFrameShape(QFrame.Shape.StyledPanel)
 
         pixmap = QPixmap(str(thumb_path))
         self._thumb_label = QLabel()
@@ -88,7 +88,7 @@ class _ImageCard(QFrame):
 
         self.checkbox = QCheckBox(name.replace("&", "&&"))
         self.checkbox.setToolTip(f"{path.name}\nSelecionar para renomear ou mover (ou Ctrl+clique na foto)")
-        self.checkbox.toggled.connect(lambda on: theme.set_state(self, "selected", on))
+        self.checkbox.toggled.connect(lambda _on: self.update())
         layout.addWidget(self.checkbox)
 
         self.label_combo = _label_combo()
@@ -102,6 +102,13 @@ class _ImageCard(QFrame):
 
         self.setLayout(layout)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        if self.checkbox.isChecked():
+            painter = QPainter(self)
+            painter.setPen(QPen(self.palette().color(QPalette.ColorRole.Highlight), 2))
+            painter.drawRect(self.rect().adjusted(1, 1, -1, -1))
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
@@ -339,7 +346,7 @@ class _RenameDialog(QDialog):
         errors = photos.rename_errors(self._project, names)
         self.table.blockSignals(True)
         for path, item in zip(self._paths, self._items):
-            item.setForeground(QBrush(QColor(theme.colors().error)) if path in errors else QBrush())
+            item.setForeground(QBrush(QColor(theme.ERROR_COLOR)) if path in errors else QBrush())
             item.setToolTip(errors.get(path, ""))
         self.table.blockSignals(False)
         messages = list(dict.fromkeys(errors.values()))
@@ -391,8 +398,6 @@ class ImageEditor(QWidget):
         self._delete_group_action = group_menu.addAction("Excluir grupo vazio", self._on_delete_group)
         self.group_btn.setMenu(group_menu)
         self.undo_btn = QPushButton(theme.icon("undo"), " Desfazer")
-        for button in (self.move_btn, self.group_btn):
-            button.setProperty("hasMenu", True)
         self.undo_btn.clicked.connect(self._on_undo)
         self.selection_label = QLabel()
         theme.set_role(self.selection_label, "muted")
@@ -422,7 +427,7 @@ class ImageEditor(QWidget):
 
         self.filter_edit = QLineEdit()
         self.filter_edit.setPlaceholderText("Filtrar por nome ou legenda")
-        self.filter_edit.addAction(theme.icon("search", "muted"), QLineEdit.ActionPosition.LeadingPosition)
+        self.filter_edit.addAction(theme.icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(lambda _text: self._filter_cards())
         layout.addWidget(self.filter_edit)
@@ -434,9 +439,8 @@ class ImageEditor(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         self.grid_widget = QWidget()
-        self.grid_widget.setObjectName("cards")
         self.grid_layout = QGridLayout(self.grid_widget)
-        self.grid_layout.setContentsMargins(0, 0, 6, 0)
+        self.grid_layout.setContentsMargins(8, 8, 8, 8)
         self.grid_layout.setSpacing(12)
         self.grid_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         for column in range(_COLUMNS):
@@ -446,10 +450,8 @@ class ImageEditor(QWidget):
 
         btn_layout = QHBoxLayout()
         save_btn = QPushButton("Salvar legendas")
-        theme.set_role(save_btn, "primary")
         save_btn.clicked.connect(self._save)
         self.place_btn = QPushButton()
-        self.place_btn.setProperty("hasMenu", True)
         self.place_btn.setToolTip("Escolha onde ficam as fotos deste laudo; ao trocar, elas são movidas")
         place_menu = QMenu(self)
         place_menu.addSection("Onde ficam as fotos deste laudo")
@@ -527,7 +529,6 @@ class ImageEditor(QWidget):
             btn = QPushButton(text)
             btn.setCheckable(True)
             btn.setProperty("group", group)
-            theme.set_role(btn, "pill")
             btn.setChecked(group == selected)
             self._group_buttons.addButton(btn)
             self._group_layout.addWidget(btn)

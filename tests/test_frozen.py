@@ -2,46 +2,34 @@
 
 import os
 import sys
-from pathlib import Path
 
 import pytest
 
 from laudo import frozen
 
 
-@pytest.fixture
-def appimage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    mount = tmp_path / "mount"
-    exe = mount / "usr" / "lib" / "laudo" / "laudo"
-    exe.parent.mkdir(parents=True)
-    exe.write_text("")
-    image = tmp_path / "laudo.AppImage"
-    image.write_text("")
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", str(exe))
-    monkeypatch.setenv("APPDIR", str(mount))
-    monkeypatch.setenv("APPIMAGE", str(image))
-    return image
-
-
-def test_gui_command_from_source():
-    assert frozen.gui_command()[1:] == ["-m", "laudo"]
-
-
-def test_gui_command_uses_the_appimage_file(appimage: Path):
-    assert frozen.gui_command() == [str(appimage)]
-
-
-def test_appimage_variables_of_another_program_are_ignored(appimage: Path, tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("APPDIR", str(tmp_path / "terminal"))
-    assert frozen.executable() == Path(sys.executable)
-
-
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux loader variables")
-def test_restore_environment(appimage: Path, monkeypatch):
+def test_restore_environment(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setenv("LD_LIBRARY_PATH", "/mount/_internal")
     monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/opt/lib")
     monkeypatch.setenv("QT_PLUGIN_PATH", "/mount/plugins")
     frozen.restore_environment()
     assert os.environ["LD_LIBRARY_PATH"] == "/opt/lib"
     assert "LD_LIBRARY_PATH_ORIG" not in os.environ and "QT_PLUGIN_PATH" not in os.environ
+
+
+@pytest.mark.parametrize("packaged", [False, True])
+def test_taskbar_id_only_from_source(packaged: bool, monkeypatch: pytest.MonkeyPatch):
+    """With an ID of its own, the installed program had no icon in the Windows taskbar."""
+    import ctypes
+    from unittest.mock import MagicMock
+
+    from laudo.gui import main_window
+
+    windll = MagicMock()
+    monkeypatch.setattr(ctypes, "windll", windll, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "frozen", packaged, raising=False)
+    main_window._set_windows_app_id()
+    assert windll.shell32.SetCurrentProcessExplicitAppUserModelID.called is not packaged

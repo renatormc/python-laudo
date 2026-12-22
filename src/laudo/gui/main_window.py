@@ -6,8 +6,8 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QUrl, QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QColor, QIcon, QKeySequence, QPainter, QPaintEvent, QPen, QTextCursor
+from PySide6.QtCore import QEvent, QUrl, QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QColor, QIcon, QKeySequence, QPainter, QPaintEvent, QPalette, QPen, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -35,6 +35,7 @@ from .. import photos, updates
 from ..ai import SessionCheck
 from ..config import Config, config_path, default_compile_paths, load_config
 from ..errors import LaudoError, TemplateNotFoundError
+from ..frozen import is_frozen
 from ..lau_file import LAU_SUFFIX, TEMPLATE_DOCX, LauFile, display_name, find_lau_files, is_lau, project_dir
 from ..images import list_images
 from ..globals.table_func import TABLES_FILENAME, create_tables_file
@@ -74,12 +75,14 @@ def install_qt_translations(app: QApplication) -> None:
 
 
 # Windows groups taskbar buttons by AppUserModelID; without one, a process started by
-# pythonw.exe is shown as "Python" with Python's icon instead of the window icon.
+# pythonw.exe is shown as "Python" with Python's icon instead of the window icon. The packaged program
+# must not set one: no installed shortcut has this ID, so Windows would not relate the window to
+# laudo.exe and its icon, and the taskbar button could be left without any.
 WINDOWS_APP_ID = "renatormc.laudo.gui"
 
 
 def _set_windows_app_id() -> None:
-    if sys.platform != "win32":
+    if sys.platform != "win32" or is_frozen():
         return
     import ctypes
 
@@ -125,7 +128,7 @@ class Spinner(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         width = max(2, self.width() // 8)
         rect = QRectF(width, width, self.width() - 2 * width, self.height() - 2 * width)
-        color = QColor(theme.colors().accent)
+        color = self.palette().color(QPalette.ColorRole.Highlight)
         track = QColor(color)
         track.setAlpha(50)
         painter.setPen(QPen(track, width))
@@ -224,7 +227,7 @@ class TextDialog(QDialog):
         self.text.setFont(default_editor_font())
         self.find_edit = QLineEdit()
         self.find_edit.setPlaceholderText("Procurar (Enter = próximo)")
-        self.find_edit.addAction(theme.icon("search", "muted"), QLineEdit.ActionPosition.LeadingPosition)
+        self.find_edit.addAction(theme.icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.find_edit.returnPressed.connect(self._find)
         copy_btn = QPushButton("Copiar tudo")
         copy_btn.setAutoDefault(False)
@@ -311,7 +314,7 @@ class MainWindow(QMainWindow):
                                    tip="Copia os textos e as variáveis deste laudo para um modelo compartilhado")
         quit_action = a("Sai&r", self._quit, shortcut=QKeySequence.StandardKey.Quit)
 
-        self.gen_action = a("Gerar laudo", self._on_gen, shortcut="F5", busy=True,
+        self.gen_action = a("Gerar laudo", self._on_gen, icon="gen", shortcut="F5", busy=True,
                             tip="gen — salva e gera o docx/pdf (F5)")
         self.compile_action = a("Substituir referências", self._on_compile, icon="compile", short="Referências", shortcut="F6", busy=True,
                                 tip="compile — numera as referências ${...} de um laudo gerado com pós-edição\n"
@@ -337,11 +340,6 @@ class MainWindow(QMainWindow):
                                      "seções, imagens, tabelas, referências e variáveis alteradas")
         self.ai_undo_action = a("Desfazer edição da IA", self._on_ai_undo, busy=True,
                                 tip="Volta os textos ao que eram no início da última sessão de IA")
-        self.desktop_action = a("&Integrar ao sistema…", lambda: self._on_desktop(remove=False), busy=True,
-                                tip="install-desktop — abre arquivos .lau com dois cliques e põe\n"
-                                    "'Laudo' no menu de aplicativos / Menu Iniciar")
-        self.desktop_remove_action = a("Remover integração com o sistema…", lambda: self._on_desktop(remove=True),
-                                       busy=True, tip="install-desktop --remove")
         self.settings_action = a("&Preferências…", self._on_settings, icon="settings", shortcut="Ctrl+,", busy=True)
         guide_action = a("&Guia do usuário", self._open_user_guide, shortcut="F1")
         self.update_action = a("&Verificar atualizações…", self._on_check_updates,
@@ -367,8 +365,6 @@ class MainWindow(QMainWindow):
         laudo_menu.addActions([self.template_action, self.import_template_action, self.tables_action])
         laudo_menu.addSeparator()
         laudo_menu.addActions([self.ai_action, self.ai_check_action, self.ai_undo_action])
-        tools_menu = menu_bar.addMenu("&Ferramentas")
-        tools_menu.addActions([self.desktop_action, self.desktop_remove_action])
         settings_menu = menu_bar.addMenu("&Configurações")
         settings_menu.addAction(self.settings_action)
         help_menu = menu_bar.addMenu("A&juda")
@@ -378,13 +374,11 @@ class MainWindow(QMainWindow):
         toolbar.setObjectName("actions")
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        toolbar.setIconSize(QSize(18, 18))
+        toolbar.setIconSize(QSize(20, 20))
         toolbar.addAction(self.open_action)
         toolbar.addAction(self.save_action)
         toolbar.addSeparator()
         toolbar.addAction(self.gen_action)
-        gen_button = toolbar.widgetForAction(self.gen_action)
-        theme.set_role(gen_button, "primary")
         self.pdf_check = QCheckBox("PDF")
         self.pdf_check.setToolTip("Gerar PDF em vez de DOCX")
         self.pos_edit_check = QCheckBox("Pós-edição")
@@ -447,7 +441,6 @@ class MainWindow(QMainWindow):
         hint = QLabel("Abra um arquivo .lau ou crie um novo. Para pôr fotos nele, use Imagens → Adicionar….")
         theme.set_role(hint, "muted")
         open_btn = QPushButton("Abrir laudo…")
-        theme.set_role(open_btn, "primary")
         open_btn.clicked.connect(self.open_action.trigger)
         new_btn = QPushButton("Novo laudo…")
         new_btn.clicked.connect(self.new_lau_action.trigger)
@@ -1023,9 +1016,6 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(config, self._project_path, self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._apply_editor_font(dlg.config)
-            app = QApplication.instance()
-            if isinstance(app, QApplication):
-                theme.apply_theme(app, dlg.config.theme)
             self.status_label.setText(f"Configurações salvas em {config_path()}")
             if not self.ai_panel.is_running():
                 self.ai_panel.reload_tools()
@@ -1311,33 +1301,6 @@ class MainWindow(QMainWindow):
             self._image_editor.reload_from_db(discard=True)
         self.status_label.setText("Edição da IA desfeita: " + (", ".join(map(display_name, restored)) or "nada mudou"))
 
-    def _on_desktop(self, remove: bool) -> None:
-        from ..desktop import install_desktop
-
-        title = "Integração com o sistema"
-        what = (
-            "• Arquivos .lau abertos com dois cliques"
-            + "\n• \"Laudo\" no menu de aplicativos" + (" / Menu Iniciar" if sys.platform == "win32" else "")
-        )
-        question = f"Remover do sistema:\n{what}?" if remove else f"Adicionar ao sistema:\n{what}?"
-        if QMessageBox.question(self, title, question) != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            locations = install_desktop(remove=remove)
-        except (LaudoError, OSError) as e:
-            QMessageBox.critical(self, title, str(e))
-            return
-        files = "\n".join(f"  {loc}" for loc in locations)
-        if remove:
-            QMessageBox.information(self, title, f"Integração removida:\n{files}")
-        else:
-            hint = (
-                "\n\nSe os dois cliques ou o menu não funcionarem logo, saia da sessão e entre de novo."
-                if sys.platform.startswith("linux") else ""
-            )
-            QMessageBox.information(self, title, f"Integração instalada:\n{files}{hint}")
-        self.status_label.setText("Integração removida." if remove else "Integração com o sistema instalada.")
-
     # ------------------------------------------------------------ agent API
     def _setup_agent_api(self) -> None:
         """Endpoints the AI agent calls (see ai.EDITOR_API for the description it gets)."""
@@ -1503,6 +1466,11 @@ class MainWindow(QMainWindow):
             "summary": result.summary(),
         })
 
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:  # the system changed its colors
+            theme.refresh_icons()
+
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self._maybe_save():
             event.ignore()
@@ -1526,11 +1494,8 @@ def run_main(path: Path | None = None) -> None:
     """Open the main window on a ``.lau`` file, or the one of a folder (default: current folder)."""
     app = theme.create_app()
     set_app_icon(app)
-    theme.apply_user_theme(app)
     install_qt_translations(app)
-    from ..desktop import APP_ID
-
-    app.setDesktopFileName(APP_ID)  # match the installed laudo.desktop (taskbar icon on Linux)
+    app.setDesktopFileName("laudo")  # name of laudo.desktop (docs/install.md): taskbar icon on Linux
     window = MainWindow(path)
     window.showMaximized()
     QTimer.singleShot(2000, window.start_automatic_update_check)
