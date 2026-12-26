@@ -20,22 +20,24 @@ O [guia de instalação](https://github.com/renatormc/python-laudo/blob/main/doc
 
 ## Primeiros passos
 
-1. Abra o programa e crie o laudo em **Arquivo → Novo laudo…**. Ele é um único arquivo, com a extensão `.lau`.
+1. Abra o programa e crie o laudo em **Arquivo → Novo laudo…**. Ele é uma pasta: as fotos e os documentos gerados ficam à vista, e os textos, as variáveis, o template e as tabelas, numa subpasta oculta (`.laudo`), editados pela janela.
 
-2. Clique em **Imagens → Adicionar…** e escolha as fotos. Elas ficam guardadas dentro do `.lau`, junto com os textos, as variáveis, as legendas, o template e as tabelas.
+2. Clique em **Imagens → Adicionar…** e escolha as fotos.
 
    Se você já tem um `template.docx`, importe-o em **Laudo → Importar template…**.
 
-3. Na janela, à esquerda, aparecem **Variáveis** (nome, tipo e valor de cada uma) e cada texto do laudo, todos guardados no `.lau`. Edite e salve com Ctrl+S; o **+** cria um texto novo. No texto, o clique com o botão direito insere fotos (`image`, `image_group`), tabelas, citações de fotos, variáveis e formatação.
-   - **Imagens** — escreva as legendas das fotos, renomeie várias de uma vez e organize-as em grupos. Se preferir, ali você também pode mover as fotos para uma pasta `fotos/`, fora do `.lau`.
+3. Na janela, à esquerda, aparecem **Variáveis** (nome, tipo e valor de cada uma) e cada texto do laudo. Edite e salve com Ctrl+S; o **+** cria um texto novo. No texto, o clique com o botão direito insere fotos (`image`, `image_group`), tabelas, citações de fotos, variáveis e formatação.
+   - **Imagens** — escreva as legendas das fotos, renomeie várias de uma vez e organize-as em grupos.
    - **Gerar laudo** — cria o `laudo.docx` (marque **PDF** para gerar `laudo.pdf`).
-   - **Template** / **Tabelas** — abrem o `template.docx` e o `tabelas.docx` no Word/LibreOffice; o que você salvar volta para o `.lau` (se o `tabelas.docx` não existir, ele é criado com os estilos do template).
+   - **Template** / **Tabelas** — abrem o `template.docx` e o `tabelas.docx` no Word/LibreOffice (se o `tabelas.docx` não existir, ele é criado com os estilos do template).
+
+4. Para guardar ou enviar o laudo, use **Arquivo → Fechar laudo (compactar em .lau)**: a pasta vira um único arquivo `.lau`. Para voltar a trabalhar nele, use **Arquivo → Abrir .lau para edição…**.
 
 Para abrir o programa pelo menu do sistema e os arquivos `.lau` com dois cliques, veja [Menu do sistema e arquivos `.lau`](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#menu-do-sistema-e-arquivos-lau).
 
-Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{arquivo}` para incluir o nome do arquivo `.lau`, ou `{pasta}` para o da pasta, ex.: `laudo-{arquivo}`).
+Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{pasta}` para incluir o nome da pasta do laudo, ex.: `laudo-{pasta}`).
 
-Laudos feitos em versões anteriores (arquivos soltos numa pasta) são convertidos ao abrir a pasta: **Arquivo → Converter pasta antiga…**.
+Laudos feitos em versões anteriores (arquivos soltos ou à vista numa pasta) são convertidos ao abrir a pasta: **Arquivo → Abrir laudo…**.
 
 ## Escrevendo o laudo
 
@@ -81,7 +83,7 @@ Marque **Pós-edição** antes de **Gerar laudo**: as marcações `${...}` ficam
 
 ### Modelos compartilhados (opcional)
 
-Se você guarda os modelos numa pasta (uma subpasta por modelo, cada uma com seu `template.docx`), escolha essa pasta em **Configurações → Preferências…**. Depois, com o laudo aberto, **Arquivo → Novo a partir de modelo…** copia os textos e as variáveis do modelo, e **Arquivo → Salvar como modelo…** copia os textos e as variáveis do laudo para o modelo, para reaproveitar nos próximos.
+Se você guarda os modelos numa pasta (um laudo pronto em `.lau`, ou uma subpasta com `template.docx`, por modelo), escolha essa pasta em **Configurações → Preferências…**. Depois, **Arquivo → Novo a partir de modelo…** pede o modelo e o local e cria um laudo com os textos, as variáveis e o template dele, e **Arquivo → Salvar como modelo…** guarda o laudo como um modelo `.lau`, para reaproveitar nos próximos.
 
 ## Documentação completa
 

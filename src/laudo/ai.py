@@ -8,13 +8,13 @@ first prompt telling it to read that file. The GUI runs it in its embedded termi
 (``gui/terminal_widget.py``), in the project folder. The user then
 talks to the agent as usual.
 
-The texts live inside the ``.lau`` file, which agents cannot edit, so the session works on a copy in
+The session does not touch the files of the laudo: it works on a copy of the texts in
 ``work_dir()``. ``sync_session`` carries changes both ways between that copy and
 the ``.lau`` file; it runs while the agent works (on every change on disk) and before each check or undo.
 
 ``end_session`` removes the copy.
 
-The texts are also copied to ``laudo/ia/``, in the ``.lau`` file, when the session starts: ``check_session``
+The texts, captions and scripts are also copied to ``laudo/ia/`` (``.laudo/interno/ia/`` in the folder) when the session starts: ``check_session``
 compares them with the current ones (protected elements removed or added, files out of scope) and
 ``restore_backup`` undoes everything the agent did.
 """
@@ -30,7 +30,7 @@ from pathlib import Path
 
 from . import db
 from .config import Config, load_config
-from .lau_file import CONFLICTS_PREFIX, LauFile, decode, digest, display_name, is_context_name, read_loose
+from .lau_file import CONFLICTS_PREFIX, LauFile, decode, digest, disk_name, display_name, is_context_name, read_loose
 from .errors import LaudoError
 
 PROMPT_PLACEHOLDER = "{prompt}"
@@ -54,6 +54,7 @@ _BACKUP_PREFIX = "laudo/ia/"
 _BACKUP_TEXTS = _BACKUP_PREFIX + "textos/"
 _BACKUP_SCOPE = "escopo.txt"
 _BACKUP_CAPTIONS = "legendas.json"
+_BACKUP_SCRIPTS = "scripts.json"  # {name: code}; missing in the sessions of earlier versions
 
 
 def ai_dir(project: Path) -> Path:
@@ -111,8 +112,8 @@ ROLE = """\
 # Instruções para a edição do laudo
 
 Você é um assistente de redação de laudos periciais. Nesta sessão, o perito vai pedir alterações
-nos textos do laudo (revisão, reescrita, novos parágrafos, padronização etc.) ou nas legendas das
-fotos. Converse sempre em português do Brasil. Depois de cada alteração, diga em poucas palavras o
+nos textos do laudo (revisão, reescrita, novos parágrafos, padronização etc.), nas legendas das
+fotos ou nos scripts em Python. Converse sempre em português do Brasil. Depois de cada alteração, diga em poucas palavras o
 que mudou e onde. O programa laudo recarrega os arquivos sozinho: não é preciso gerar o documento,
 a não ser que o perito peça.
 """
@@ -121,8 +122,9 @@ RULES = """\
 ## Regras obrigatórias (valem para a sessão inteira)
 
 Os textos estão em markdown com marcações especiais que o programa laudo transforma em documento
-Word. Os arquivos listados acima são a cópia de trabalho dos textos guardados no
-arquivo `.lau`: edite só a cópia; o laudo leva as alterações para o `.lau`. Nos arquivos `.md`, altere apenas o texto em prosa. As marcações abaixo devem continuar
+Word. Os arquivos listados acima são a cópia de trabalho dos textos do laudo:
+edite só a cópia; o programa leva as alterações para o laudo (os originais ficam na pasta `.laudo/`, em
+que você não deve mexer). Nos arquivos `.md`, altere apenas o texto em prosa. As marcações abaixo devem continuar
 **exatamente iguais** (mesmo texto, mesma quantidade, cada uma na mesma posição em relação ao texto
 em volta). Se um pedido exigir mexer nelas, explique o motivo e peça confirmação antes:
 
@@ -136,9 +138,10 @@ em volta). Se um pedido exigir mexer nelas, explique o motivo e peça confirmaç
    (ex.: "Conforme Foto ${sala}, ..."). Só cite fotos da lista "Fotos disponíveis".
 4. Variáveis e comandos de template: `{{ ... }}`, `{% ... %}` e `{# ... #}`. Não altere.
 5. Não crie, renomeie nem apague arquivos. Altere somente os arquivos listados em "Textos que
-   podem ser alterados" e, quando o perito pedir, as legendas das fotos (exclusivamente pelas
-   ações `captions`/`caption` de "Ações no editor"). Não altere as variáveis (`variaveis.json`), os
-   outros arquivos `.json`, `.docx` e `.lau`, a pasta `fotos/` nem o resto da pasta `.laudo/` diretamente. Não execute comandos no terminal,
+   podem ser alterados" e, quando o perito pedir, as legendas das fotos e os scripts em
+   Python (exclusivamente pelas ações de "Ações no editor"). Não altere as variáveis
+   (`variaveis.json`), os outros arquivos `.json`, `.docx` e `.lau`, a pasta `fotos/` nem o resto da
+   pasta `.laudo/` diretamente. Não execute comandos no terminal,
    exceto as chamadas ao editor descritas em "Ações no editor" (quando houver essa seção).
 6. Mantenha o markdown simples já usado: títulos com `#`, listas com `-`, **negrito** e *itálico*.
    Não use tabelas markdown, HTML, blocos de código nem links.
@@ -160,6 +163,10 @@ permitido. Endereço base (vale só nesta sessão): `{url}`
 | `POST {url}/open` | mostrar um texto ao perito (rolando até a linha ou selecionando um trecho) ou abrir o editor de imagens (legendas) | `file` (ex.: `intro.md`), `line` (opcional), `find` (opcional); ou `captions=1` |
 | `GET {url}/captions` | listar as fotos de `fotos/` com grupo, rótulo, legenda atual e arquivo | `group` (opcional, filtra por grupo) |
 | `POST {url}/caption` | alterar a legenda (e, se pedido, o rótulo) de uma ou mais fotos | uma foto: `name` (ex.: `sala`), `caption` (vazio apaga), `label` (opcional, ex.: `Figura`); várias em JSON: `{"captions": {"sala": "legenda", ...}}` |
+| `GET {url}/scripts` | ler os scripts em Python do laudo (nome e código) e se o perito já autorizou a execução do código atual (`approved`) | — |
+| `POST {url}/script` | criar ou substituir um script (o arquivo inteiro) | `name` (ex.: `importar_planilha.py`), `content` |
+| `POST {url}/script_delete` | mandar um script para a lixeira | `name` |
+| `POST {url}/run` | executar um script; a resposta traz o que ele imprimiu ou o erro | `name` |
 | `POST {url}/message` | escrever um aviso na janela (aparece num diálogo; use só para o que o perito precisa saber) | `text` |
 | `POST {url}/save` | salvar as alterações não salvas do perito (textos e legendas) | — |
 | `POST {url}/gen` | gerar o laudo (docx); a resposta traz o arquivo gerado ou o erro | `pdf=1` gera PDF, `pos_edit=1` mantém `${...}` sem numerar |
@@ -195,6 +202,46 @@ As respostas são JSON: `{"ok": true, ...}` ou `{"ok": false, "error": "..."}`.
 - Use `gen` quando o perito pedir ou para conferir se o laudo gera sem erros depois de uma mudança
   grande. A geração pode levar alguns segundos.
 - Use `check` antes de encerrar uma tarefa grande e corrija o que aparecer.
+
+### Scripts em Python
+
+O laudo pode ter quantos scripts o perito quiser. Eles funcionam como macros: cada um faz uma tarefa
+(preparar dados, variáveis, textos ou fotos) e só roda, com `uv`, quando o perito clica nele ou quando
+você usa `run`. **Nenhum roda sozinho ao gerar o laudo.** Só crie, altere ou execute um script quando o
+perito pedir. Dê um nome que diga o que ele faz. Para gravá-lo, mande o código pela entrada padrão (`content@-`):
+
+```
+curl -s {url}/script --data-urlencode "name=importar_planilha.py" --data-urlencode "content@-" <<'FIM'
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["openpyxl"]
+# ///
+import json
+from pathlib import Path
+
+Path(".laudo/dados.json").write_text(json.dumps({"total": 10}), encoding="utf-8")
+FIM
+curl -s {url}/run --data-urlencode "name=importar_planilha.py"
+```
+
+(No PowerShell não há `<<`: salve o código num arquivo temporário fora da pasta do laudo e use
+`content@CAMINHO` no lugar de `content@-`.)
+
+- O script roda **na pasta do laudo** (a que contém `fotos/` e onde o laudo é gerado). Os arquivos
+  do laudo ficam em `.laudo/`: `.laudo/variaveis.json` (`{"nome": {"tipo": "texto", "valor": "..."}}`:
+  altere só o `valor`, mantendo o resto), `.laudo/<texto>.md` e `.laudo/<dados>.json`, em que cada
+  `.json` vira uma variável com o nome do arquivo. As planilhas e outros arquivos do perito ficam na
+  pasta do laudo. Não mexa em `.laudo/interno/` nem em `.laudo/ai/`.
+- As bibliotecas externas vão no bloco `# /// script` de cada script. Um script pode importar outro
+  (`import util` para o `util.py`), mas as bibliotecas valem as do que é executado. Não dê a um script
+  o nome de uma biblioteca (ex.: `docx.py`).
+- O perito pode executar o script mais de uma vez: sempre que possível, repetir tem de dar no mesmo,
+  sem acumular. Leia e grave em UTF-8, pare com uma mensagem clara (`raise SystemExit("...")`) se faltar um
+  arquivo e use `print` só para o que ajudar o perito.
+- Leia o código atual com `scripts` antes de alterá-lo. Nunca grave scripts direto em `.laudo/` nem os
+  execute por conta própria: use `script` e `run`.
+- Sempre que os scripts mudam, a execução precisa ser autorizada de novo: em `run`, a janela mostra o
+  código ao perito, que decide se o executa. Avise-o antes.
 """
 
 
@@ -202,16 +249,23 @@ As respostas são JSON: `{"ok": true, ...}` ou `{"ok": false, "error": "..."}`.
 class SessionCheck:
     changed: list[str] = field(default_factory=list)
     changed_captions: list[str] = field(default_factory=list)
+    changed_scripts: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
+    @property
+    def any_change(self) -> bool:
+        return bool(self.changed or self.changed_captions or self.changed_scripts)
+
     def summary(self) -> str:
-        if not self.changed and not self.changed_captions:
+        if not self.any_change:
             return "Nenhum texto foi alterado pela IA."
         lines: list[str] = []
         if self.changed:
             lines.append("Textos alterados pela IA: " + ", ".join(map(display_name, self.changed)))
         if self.changed_captions:
             lines.append("Legendas alteradas pela IA: " + ", ".join(self.changed_captions))
+        if self.changed_scripts:
+            lines.append("Scripts alterados pela IA: " + ", ".join(self.changed_scripts))
         if self.problems:
             lines += ["", "ATENÇÃO — marcações do laudo alteradas:"]
             lines += [f"  • {p}" for p in self.problems]
@@ -421,8 +475,20 @@ def _backup_captions(folder: Path) -> dict[str, db.PicInfo] | None:
     return result
 
 
+def _dump_scripts(scripts: dict[str, bytes]) -> str:
+    return json.dumps({n: data.decode("utf-8", "surrogateescape") for n, data in scripts.items()}, indent=2)
+
+
+def _backup_scripts(folder: Path) -> dict[str, bytes] | None:
+    data = LauFile(folder).read_state(_BACKUP_PREFIX).get(_BACKUP_SCRIPTS)
+    raw: object = json.loads(data) if data is not None else None
+    if not isinstance(raw, dict):
+        return None
+    return {str(n): str(text).encode("utf-8", "surrogateescape") for n, text in raw.items()}
+
+
 def _write_backup(folder: Path, targets: list[str]) -> None:
-    """Store the current texts and captions in the ``.lau`` file, replacing the previous session's."""
+    """Store the current texts, captions and scripts in the ``.lau`` file, replacing the previous session's."""
     store = LauFile(folder)
     captions_data = {
         name: {"caption": info.caption, "label": info.label}
@@ -433,6 +499,7 @@ def _write_backup(folder: Path, targets: list[str]) -> None:
     changes |= {f"{_BACKUP_TEXTS}{name}": data for name, data in store.read_all().items()}
     changes[_BACKUP_PREFIX + _BACKUP_SCOPE] = "\n".join(targets)
     changes[_BACKUP_PREFIX + _BACKUP_CAPTIONS] = json.dumps(captions_data, ensure_ascii=False, indent=2)
+    changes[_BACKUP_PREFIX + _BACKUP_SCRIPTS] = _dump_scripts(store.read_scripts())
     store.update(changes)
 
 
@@ -465,7 +532,7 @@ def check_session(folder: Path) -> SessionCheck:
             continue
         result.problems += [f"{display_name(name)}: {p}" for p in check_protected(old or "", new or "")]
     result.problems += [
-        f"{display_name(name)}: também foi alterado fora da sessão; a outra versão está dentro do .lau, em {CONFLICTS_PREFIX}{name}"
+        f"{display_name(name)}: também foi alterado fora da sessão; a outra versão está em {disk_name(CONFLICTS_PREFIX + name)}"
         for name in _conflicts(folder)
     ]
     before_caps = _backup_captions(folder)
@@ -474,11 +541,18 @@ def check_session(folder: Path) -> SessionCheck:
         for name in sorted(set(before_caps) | set(after_caps)):
             if before_caps.get(name, db.PicInfo()) != after_caps.get(name, db.PicInfo()):
                 result.changed_captions.append(name)
+    before_scripts = _backup_scripts(folder)
+    if before_scripts is not None:
+        scripts = LauFile(folder).read_scripts()
+        result.changed_scripts = [
+            n for n in sorted({*before_scripts, *scripts}) if before_scripts.get(n) != scripts.get(n)
+        ]
     return result
 
 
 def restore_backup(folder: Path) -> list[str]:
-    """Put the texts and captions back as they were when the last AI session started; returns the names of what changed.
+    """Put the texts, captions and scripts back as they were when the last AI session started; returns the names of
+    what changed. Scripts created since then would go on running: they are moved to ``CONFLICTS_PREFIX``.
 
     ``.md`` files created by the agent are left in place (they were not in the backup).
     """
@@ -494,6 +568,17 @@ def restore_backup(folder: Path) -> list[str]:
         store.update(changes)
         sync_session(folder)  # the agent may still be running: its copy goes back too
     restored = list(changes)
+    old_scripts = _backup_scripts(folder)
+    if old_scripts is not None:
+        scripts = store.read_scripts()
+        script_changes: dict[str, str | bytes | None] = {n: data for n, data in old_scripts.items() if scripts.get(n) != data}
+        for name in scripts.keys() - old_scripts.keys():
+            script_changes[name] = None
+            restored.append(name)
+            script_changes[CONFLICTS_PREFIX + name] = scripts[name]
+        restored += [n for n in script_changes if n in old_scripts]
+        if script_changes:
+            store.update(script_changes)
     before_caps = _backup_captions(folder)
     if before_caps is not None:
         after_caps = _normalized_captions(folder)

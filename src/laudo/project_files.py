@@ -1,28 +1,43 @@
 """Project files edited by the GUI: the variables, the ``.md`` texts and shared models.
 
-They live in the project's ``.lau`` file (see ``lau_file``). A shared model is a subfolder of the
-templates folder; its texts, variables and data (in a ``.lau`` file or loose) go into the new
-project's ``.lau`` ("Novo a partir de modelo"), its other non-``.docx`` files are copied next to it, and
-"Salvar como modelo" copies the project's texts and variables back into the model.
+They live in the project's ``.lau`` file (see ``lau_file``). "Novo a partir de modelo" creates a laudo from
+a shared model, which is, in the templates folder, either:
+
+- a subfolder: its texts, variables and data (in a ``.lau`` file or loose) go into the new laudo, its other
+  non-``.docx`` files are copied next to it, and its ``template.docx`` stays there, used by all of them;
+- a laudo (a ``.lau`` file, or an unpacked one): the new laudo gets its own copy of the texts, variables, data,
+  scripts, template, tables, photos and captions, but not of the other files of its folder (generated documents...).
+
+"Salvar como modelo" always writes a model of the second kind, a ``.lau`` file.
 """
 
 import shutil
-from collections.abc import Iterable, Mapping
+import uuid
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from pathlib import Path
 
 from .config import load_config
+from .errors import LaudoError, TemplateNotFoundError
 from .lau_file import (
+    CAPTIONS_ENTRY,
+    DOCUMENTS,
+    JSON_SUFFIX,
+    LAU_SUFFIX,
     MD_SUFFIX,
     MODEL_ENTRY,
+    PHOTOS_PREFIX,
     VARIABLES_JSON,
     LauFile,
     ProjectFileError,
     display_name,
+    dump_captions,
     is_lau,
+    is_script_name,
     is_text_name,
-    project_dir,
     read_loose,
     upgrade_variables,
+    walk,
 )
 from .variables import Variable, parse_variables, render_variables
 
@@ -110,6 +125,12 @@ def list_templates() -> list[str]:
     return sorted(p.name for p in templates_dir().iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
+def list_models() -> list[str]:
+    """What a new laudo can be created from: ``list_templates()`` and the ``.lau`` files of the templates folder."""
+    laus = [p.name for p in templates_dir().iterdir() if is_lau(p) and p.is_file() and not p.name.startswith(".")]
+    return sorted([*list_templates(), *laus], key=str.lower)
+
+
 def model_dir(name: str) -> Path:
     if not name or Path(name).name != name or name.startswith("."):
         raise ProjectFileError(f"Nome de modelo inválido: {name!r}")
@@ -131,58 +152,115 @@ def _model_contents(name: str) -> tuple[dict[str, bytes], list[Path]]:
     return texts, others
 
 
-def model_files(name: str) -> list[str]:
-    """Names of the files a model gives to new projects."""
-    texts, others = _model_contents(name)
-    return sorted([*texts, *(p.name for p in others)])
-
-
-def existing_model_files(name: str, project: Path) -> list[str]:
-    """Which of ``model_files(name)`` the project already has."""
-    texts, others = _model_contents(name)
-    current = LauFile(project).names()
-    dest_dir = project_dir(project)
-    return sorted([*(n for n in texts if n in current), *(p.name for p in others if (dest_dir / p.name).exists())])
-
-
-def copy_model_to_project(name: str, project: Path, *, overwrite: bool = True) -> list[str]:
-    """Select model ``name`` for ``project`` and copy its files: texts, variables and data into the
-    ``.lau`` file, the others next to it."""
-    texts, others = _model_contents(name)
-    skip = set() if overwrite else set(existing_model_files(name, project))
-    changes: dict[str, str | bytes | None] = {n: data for n, data in texts.items() if n not in skip}
-    copied = list(changes)
-    LauFile(project).update({**changes, MODEL_ENTRY: f"{name}\n"})
-    for src in others:
-        if src.name not in skip:
-            shutil.copy2(src, project_dir(project) / src.name)
-            copied.append(src.name)
+def create_from_model(name: str, folder: Path) -> list[str]:
+    """Create a laudo in ``folder`` from the model ``name`` (of ``list_models``) and return the names of the files
+    copied. As in ``LauFile.create_folder``, the folder may exist, and what is already in it is kept."""
+    changes: dict[str, str | bytes | None]
+    others: list[Path] = []
+    photos: Path | None = None
+    src = model_dir(name)
+    laudo = LauFile(src)
+    if (src.is_file() and is_lau(src)) or (src.is_dir() and laudo.is_folder):
+        changes = {**laudo.read_all(), **laudo.read_scripts()}
+        for document in DOCUMENTS:
+            path = laudo.document_path(document)
+            if path is not None:
+                changes[document] = path.read_bytes()
+        photos = laudo.photos_dir()
+        # Photos already in the folder are the ones of the case: not mixed with those of the model.
+        if photos.is_dir() and not (folder / "fotos").exists():
+            changes[CAPTIONS_ENTRY] = laudo.read_internal(CAPTIONS_ENTRY) or dump_captions({})
+        else:
+            photos = None
+        reference = laudo.read_internal(MODEL_ENTRY)  # it may use the template of another model
+    else:
+        texts, others = _model_contents(name)
+        changes = {**texts, **{p.name: p.read_bytes() for p in others if is_script_name(p.name)}}
+        others = [p for p in others if not is_script_name(p.name)]
+        reference = f"{name}\n".encode()
+    existed = folder.exists()
+    store = LauFile.create_folder(folder)
+    try:
+        for document in DOCUMENTS:
+            if store.loose_document(document) is not None:
+                changes.pop(document, None)
+        copied = [n for n in changes if n != CAPTIONS_ENTRY]
+        if photos is not None:
+            shutil.copytree(photos, folder / "fotos")
+            copied.append("fotos")
+        store.update({**changes, **({MODEL_ENTRY: reference} if reference else {})})
+        for path in others:
+            if not (folder / path.name).exists():
+                shutil.copy2(path, folder / path.name)
+                copied.append(path.name)
+    except (LaudoError, OSError):
+        if not existed:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
     return sorted(copied)
 
 
-def project_model_files(project: Path) -> dict[str, bytes]:
-    """What "Salvar como modelo" copies: the texts and variables (not the data of the case)."""
-    return {n: data for n, data in LauFile(project).read_all().items() if is_text_name(n) or n == VARIABLES_JSON}
+def saved_model_names() -> list[str]:
+    """Names to offer in "Salvar como modelo": the models there are, without ``.lau``."""
+    return sorted({n[: -len(LAU_SUFFIX)] if is_lau(Path(n)) else n for n in list_models()}, key=str.lower)
 
 
-def save_project_as_model(project: Path, name: str) -> list[str]:
-    """Copy the project's texts and variables into model ``name`` (created if needed).
-
-    They go into the model's ``.lau`` file, except when the model still has loose files: models
-    are shared, and people with an older laudo only read the loose ones.
-    """
-    dest_dir = model_dir(name)
-    files = project_model_files(project)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    store = LauFile(dest_dir, shared_model=True)
-    if not store.is_packed and read_loose(dest_dir):
-        for file_name, data in files.items():
-            (dest_dir / file_name).write_bytes(data)
-    elif files:
-        store.update(files)
-    return list(files)
+def saved_model_path(name: str) -> Path:
+    """The ``.lau`` file where "Salvar como modelo" puts the model ``name`` (with or without the extension)."""
+    name = name.strip()
+    if is_lau(Path(name)):
+        name = name[: -len(LAU_SUFFIX)]
+    if any(c in name for c in '/\\:*?"<>|'):
+        raise ProjectFileError(f"Nome de modelo inválido: {name!r}")
+    return model_dir(name + LAU_SUFFIX if name else "")
 
 
-def model_text_names(name: str) -> list[str]:
-    """Texts/variables already in model ``name`` (empty when it does not exist)."""
-    return list(_model_contents(name)[0]) if model_dir(name).is_dir() else []
+def project_model_files(project: Path, *, case_data: bool = False) -> dict[str, bytes]:
+    """What "Salvar como modelo" keeps: the texts, variables, scripts, template and tables (also the ones that come
+    from the shared model of the laudo, since the new model has to work alone) and, with ``case_data``, the ``.json``."""
+    from .template import get_template  # it imports this module
+
+    store = LauFile(project)
+    files = {n: data for n, data in store.read_all().items() if case_data or is_text_name(n) or n == VARIABLES_JSON}
+    files |= store.read_scripts()
+    for document in DOCUMENTS:
+        with suppress(TemplateNotFoundError):
+            files[document] = get_template(Path(document).stem, project).read_bytes()
+    return files
+
+
+def has_case_data(project: Path) -> bool:
+    """Whether the laudo has photos or ``.json`` data, which only go into a model if the user wants."""
+    store = LauFile(project)
+    photos = store.photos_dir()
+    return any(n.endswith(JSON_SUFFIX) and n != VARIABLES_JSON for n in store.names()) or (
+        photos.is_dir() and any(p.is_file() for p in walk(photos)))
+
+
+def save_project_as_model(
+    project: Path, name: str, *, case_data: bool = False, discard: Callable[[Path], bool] | None = None,
+) -> Path:
+    """Write the laudo as the model ``<templates folder>/<name>.lau``, always a single file, and return its path.
+    ``case_data``: also the photos, captions and ``.json``. An existing model is replaced as a whole, after ``discard``
+    takes the old file away (e.g. to the trash)."""
+    target = saved_model_path(name)
+    store = LauFile(project)
+    entries = {CAPTIONS_ENTRY: dump_captions({}), VARIABLES_JSON: b"{}\n", **project_model_files(project, case_data=case_data)}
+    reference = store.read_internal(MODEL_ENTRY)  # the template may insert the subdocuments of that model
+    if reference:
+        entries[MODEL_ENTRY] = reference
+    photos: dict[str, Path | None] = {}
+    if case_data:
+        entries[CAPTIONS_ENTRY] = store.read_internal(CAPTIONS_ENTRY) or entries[CAPTIONS_ENTRY]
+        folder = store.photos_dir()
+        if folder.is_dir():
+            photos = {PHOTOS_PREFIX + p.relative_to(folder).as_posix(): p for p in walk(folder) if p.is_file()}
+    new = target.with_name(f".{uuid.uuid4().hex[:8]}-{target.name}")
+    try:
+        LauFile(new).write_new(entries, photos)
+        if target.exists() and discard is not None and not discard(target):
+            raise ProjectFileError(f"Não foi possível mover o modelo anterior para a lixeira: {target}")
+        new.replace(target)
+    finally:
+        new.unlink(missing_ok=True)
+    return target

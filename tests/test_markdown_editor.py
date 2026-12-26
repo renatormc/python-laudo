@@ -221,7 +221,8 @@ def test_editor_font_applied_in_window_and_settings_dialog(qapp, tmp_path: Path)
 
     # MainWindow loads configured font on startup and updates open documents live
     save_config(Config(editor_font=chosen_family, editor_font_size=17))
-    window = MainWindow(tmp_path)
+    LauFile.create_folder(tmp_path / "caso")
+    window = MainWindow(tmp_path / "caso")
     try:
         assert window.editor.text_page.editor.font().pointSize() == 17
         for entry in window.editor._entries:

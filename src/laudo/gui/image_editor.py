@@ -356,7 +356,7 @@ class _RenameDialog(QDialog):
 
 
 class ImageEditor(QWidget):
-    """Photos of the laudo: captions, names, groups, and whether they are inside the ``.lau`` file.
+    """Photos of the laudo: captions, names and groups.
 
     Captions are written by "Salvar"; renaming and moving act on the files at once, and can be undone
     while the window is open. ``before_change`` is asked before them (False cancels): the main window
@@ -451,16 +451,6 @@ class ImageEditor(QWidget):
         btn_layout = QHBoxLayout()
         save_btn = QPushButton("Salvar legendas")
         save_btn.clicked.connect(self._save)
-        self.place_btn = QPushButton()
-        self.place_btn.setToolTip("Escolha onde ficam as fotos deste laudo; ao trocar, elas são movidas")
-        place_menu = QMenu(self)
-        place_menu.addSection("Onde ficam as fotos deste laudo")
-        self._folder_action = place_menu.addAction("Na pasta fotos/, ao lado do .lau", lambda: self._on_place(False))
-        self._inside_action = place_menu.addAction("Dentro do arquivo .lau", lambda: self._on_place(True))
-        for place_action in (self._folder_action, self._inside_action):
-            place_action.setCheckable(True)
-        self.place_btn.setMenu(place_menu)
-        btn_layout.addWidget(self.place_btn)
         btn_layout.addStretch()
         btn_layout.addWidget(save_btn)
         layout.addLayout(btn_layout)
@@ -481,16 +471,8 @@ class ImageEditor(QWidget):
             card.checkbox.toggled.connect(lambda _on: self._update_actions())
             card.hide()
             self.cards.append(card)
-        self._show_place()
         self._build_group_bar(None)
         self._filter_cards()
-
-    def _show_place(self) -> None:
-        inside = photos.photos_inside(self.dir_path)
-        self.place_btn.setIcon(theme.icon("save" if inside else "folder"))
-        self.place_btn.setText(" Fotos dentro do .lau" if inside else " Fotos na pasta fotos/")
-        self._folder_action.setChecked(not inside)
-        self._inside_action.setChecked(inside)
 
     def _reload(self, moved: _Moved, group: str | None) -> None:
         """Show the files as they are now, keeping the captions not saved yet and the selection.
@@ -637,62 +619,6 @@ class ImageEditor(QWidget):
             self._status_bar.showMessage(f"{len(paths)} foto(s) na lixeira", 5000)
 
         self._change(action)
-
-    # ------------------------------------------------------------ inside or outside the .lau file
-    def _relocate(self, message: str, action: Callable[[], object]) -> bool:
-        """Run an operation that changes the folder of the photos."""
-        def run() -> None:
-            before = images.fotos_dir(self.dir_path)
-            action()
-            after = images.fotos_dir(self.dir_path)
-            self._undo.clear()  # it holds paths of the previous folder
-            moved = {c.path: after / c.path.relative_to(before) for c in self.cards}
-            self._done(message, None, moved, self._selected_group())
-
-        return self._change(run)
-
-    def _on_place(self, inside: bool) -> None:
-        self._show_place()  # the click changed the mark, but nothing was moved yet
-        if inside == photos.photos_inside(self.dir_path):
-            return
-        count = f"{len(self.cards)} foto(s)"
-        if inside:
-            size = sum(c.path.stat().st_size for c in self.cards if c.path.is_file()) / 1e6
-            question = f"Mover {count} ({size:.1f} MB) da pasta fotos/ para dentro do arquivo .lau?"
-            others = photos.shares_folder(self.dir_path)
-            if others:
-                question += (
-                    f"\n\nA pasta fotos/ também é usada por {', '.join(others)}, e por isso será mantida para "
-                    "eles. Este laudo passa a usar só as fotos de dentro do arquivo."
-                )
-        else:
-            question = f"Mover {count} de dentro do arquivo .lau para a pasta fotos/, ao lado dele?"
-        box = QMessageBox(
-            QMessageBox.Icon.Question, "Mover fotos", question,
-            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel, self,
-        )
-        box.button(QMessageBox.StandardButton.Ok).setText("Mover")
-        if box.exec() == QMessageBox.StandardButton.Ok:
-            self.move_inside() if inside else self.move_outside()
-
-    def move_inside(self) -> None:
-        failed: list[Path] = []
-        if self._relocate("Fotos movidas para dentro do .lau", lambda: failed.extend(photos.import_photos(self.dir_path))):
-            if failed:
-                QMessageBox.warning(
-                    self, "Mover fotos",
-                    "As fotos já estão no .lau, mas não foi possível apagar estas da pasta fotos/: "
-                    f"{', '.join(p.name for p in failed[:10])}. Pode apagá-las você mesmo.",
-                )
-
-    def move_outside(self) -> None:
-        old: list[Path | None] = []
-        if self._relocate("Fotos movidas para a pasta fotos/", lambda: old.append(photos.export_photos(self.dir_path))):
-            if old[0] is not None:
-                QMessageBox.information(
-                    self, "Mover fotos",
-                    f"Já havia uma pasta fotos/ com outras fotos. Para não misturar, ela agora se chama {old[0].name}.",
-                )
 
     # ------------------------------------------------------------ rename and move
     def _on_rename(self) -> None:

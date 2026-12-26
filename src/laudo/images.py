@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from . import db
-from .lau_file import LauFile, find_lau_files, is_lau, project_dir
+from .lau_file import LauFile, is_ambiguous, project_dir
 from .tempfiles import temp_dir
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tiff", ".tif", ".webp"}
@@ -28,7 +28,7 @@ def fotos_dir(folder: Path | None = None) -> Path:
     """Folder with the photos of the project: a temporary copy of the ones inside the ``.lau`` file,
     or the ``fotos/`` next to it (see ``LauFile.photos_dir``)."""
     project = folder if folder is not None else Path.cwd()
-    if not is_lau(project) and len(find_lau_files(project)) > 1:
+    if is_ambiguous(project):
         return project / "fotos"  # which file is not known, but they share the folder
     return LauFile(project).photos_dir()
 

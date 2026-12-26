@@ -28,8 +28,9 @@ from .lau_file import (
     LauFile,
     dump_captions,
     file_crc,
-    find_lau_files,
+    is_ambiguous,
     project_dir,
+    projects_in,
     sync_to_disk,
     write_lock,
 )
@@ -114,7 +115,7 @@ def _rename_in_text(text: str, names: Mapping[str, str], labels: Mapping[str, st
 
 def _inside(project: Path) -> LauFile | None:
     """The ``.lau`` file, when it holds the photos."""
-    if project.is_dir() and len(find_lau_files(project)) > 1:
+    if is_ambiguous(project):
         return None
     store = LauFile(project)
     return store if store.has_photos_inside() else None
@@ -122,7 +123,7 @@ def _inside(project: Path) -> LauFile | None:
 
 def _ensure_file(project: Path) -> None:
     """Create the ``.lau`` file that will hold the photos, unless the project uses a ``fotos/`` folder."""
-    if project.is_dir() and len(find_lau_files(project)) > 1:
+    if is_ambiguous(project):
         return
     store = LauFile(project)
     if not store.is_packed and not store.outside_photos_dir.is_dir():
@@ -130,11 +131,11 @@ def _ensure_file(project: Path) -> None:
 
 
 def _projects(project: Path) -> list[LauFile]:
-    """The ``.lau`` files that use the photos of ``project``."""
+    """The laudos that use the photos of ``project``."""
     inside = _inside(project)
     if inside is not None:
         return [inside]
-    stores = [LauFile(p) for p in find_lau_files(project_dir(project))]
+    stores = [LauFile(p) for p in projects_in(project_dir(project))]
     return [s for s in stores if not s.has_photos_inside()] or [LauFile(project)]
 
 
@@ -382,9 +383,9 @@ def photos_inside(project: Path) -> bool:
 
 
 def shares_folder(project: Path) -> list[str]:
-    """Names of the other ``.lau`` files that use the same ``fotos/`` folder."""
+    """Names of the other laudos that use the same ``fotos/`` folder."""
     this = LauFile(project)
-    others = (LauFile(p) for p in find_lau_files(this.folder) if p.name != this.path.name)
+    others = (LauFile(p) for p in projects_in(this.folder) if p != this.path)
     return [o.path.name for o in others if not o.has_photos_inside()]
 
 
@@ -394,6 +395,8 @@ def import_photos(project: Path) -> list[Path]:
     The originals are only deleted after being read back from the file. When other ``.lau`` files use
     the folder, it is theirs too and stays as it is. Returns originals that could not be deleted."""
     store = LauFile(project)
+    if store.is_folder:
+        raise LaudoError("Num laudo em pasta, as fotos ficam sempre na pasta fotos/.")
     with write_lock:
         fotos = store.outside_photos_dir
         if store.has_photos_inside() and store.read_internal(PHOTOS_MARKER) is None:
@@ -427,7 +430,7 @@ def _photo_files(folder: Path) -> dict[str, tuple[int, int]]:
     return {p.relative_to(folder).as_posix(): (p.stat().st_size, file_crc(p)) for p in found}
 
 
-def _copy_verified(source: Path, dest: Path) -> None:
+def copy_verified(source: Path, dest: Path) -> None:
     """Copy a folder to ``dest``, and make sure that it reached the disk."""
     shutil.copytree(source, dest)
     if _photo_files(source) != _photo_files(dest):
@@ -453,7 +456,7 @@ def export_photos(project: Path) -> Path | None:
         old: Path | None = None
         staging = dest.with_name(f".fotos-{uuid.uuid4().hex[:8]}")
         try:
-            _copy_verified(source, staging)
+            copy_verified(source, staging)
             files = [p.relative_to(staging) for p in staging.rglob("*") if p.is_file()]
             if there or any((dest / f).exists() for f in files):
                 others = shares_folder(project)

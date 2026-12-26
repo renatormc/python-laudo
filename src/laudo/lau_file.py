@@ -9,8 +9,12 @@ any), or the folder next to the ``.lau`` file, when there is one and no marker. 
 it is a temporary copy, kept up to date with the archive, and ``save_photos()`` writes it back.
 Photos are streamed, never part of the entries in memory.
 
-Functions across the package take a *project*: the path of a ``.lau`` file, or a folder with a
-single one (``lau_path``). ``LauFile`` reads and writes the entries by name. Every write replaces
+A laudo may also be an unpacked folder (``is_folder_project``): the same entries as files of its hidden
+``.laudo/`` folder (``disk_name``), with the photos always in ``fotos/`` and the documents opened in place.
+``convert`` turns one into the other.
+
+Functions across the package take a *project*: the path of a ``.lau`` file, an unpacked folder, or a
+folder with a single ``.lau`` (``lau_path``). ``LauFile`` reads and writes the entries by name. Every write replaces
 the whole archive atomically (temp file + rename), so readers never see a partial zip.
 
 Word needs real files, so documents open for edition get a copy under ``state_dir()`` (``editable_document``).
@@ -33,7 +37,7 @@ import threading
 import time
 import zipfile
 import zlib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -55,12 +59,22 @@ CAPTIONS_ENTRY = "laudo/legendas.json"
 MODEL_ENTRY = "laudo/modelo.txt"
 PHOTOS_PREFIX = "fotos/"
 PHOTOS_MARKER = "laudo/fotos-internas.txt"  # the photos of the laudo are the ones in the archive
+PACKED_MARKER = "laudo/compactado.txt"  # the archive is a whole folder of a laudo (convert.pack)
+_PACKED_TEXT = "Pasta do laudo compactada pelo programa laudo. Para editar, abra o arquivo .lau nele.\n"
+_HIDDEN_TEXT = "O que estava visível na pasta do laudo está em pasta/; o resto era da subpasta .laudo/.\n"
 _MARKER_TEXT = "As fotos deste laudo estão dentro deste arquivo, em fotos/.\n"
 _INTERNAL = (CAPTIONS_ENTRY, MODEL_ENTRY)
+_FOLDER_SIGNS = (CAPTIONS_ENTRY, MODEL_ENTRY, PHOTOS_MARKER)  # what makes a folder a laudo
 _STATE_PREFIX = "laudo/"  # everything that is not a file of the user
 CONFLICTS_PREFIX = "laudo/conflitos/"  # versions replaced when both sides of a sync changed
 OLD_FILES_PREFIX = "laudo/antigo/"  # originals of what was converted from older formats
-_WORKSPACE = Path(".laudo")
+HIDDEN_MARKER = "laudo/pasta-oculta.txt"  # packed from a folder with .laudo/: see entry_from_disk
+FOLDER_PREFIX = "pasta/"  # in such an archive, what was visible in the folder (besides the photos)
+DATA_DIR = ".laudo"  # in an unpacked folder, everything that is not for the user to handle directly
+_INTERNAL_DIR = ".laudo/interno/"  # where the entries of _STATE_PREFIX are in it
+WORKING_DIRS = ("ai", "excluidos", "documentos")  # in DATA_DIR, temporary: never packed
+SCRIPT_SUFFIX = ".py"
+_WORKSPACE = Path(DATA_DIR)
 _OLD_MODEL_REF = Path(".laudo") / ".template"
 _OLD_CAPTIONS = Path(".laudo") / "pics.sqlite"
 _OLD_ZIP = "context.zip"  # short-lived predecessor of the .lau file
@@ -73,14 +87,65 @@ class ProjectFileError(LaudoError):
     """Invalid name, missing templates folder or similar problem with project files."""
 
 
+# ---------------------------------------------------------------- entries as files of a folder
+def disk_name(entry: str) -> str:
+    """Path, from the folder of an unpacked laudo, of the file with ``entry``."""
+    if entry.startswith(_STATE_PREFIX):
+        return _INTERNAL_DIR + entry.removeprefix(_STATE_PREFIX)
+    if entry.startswith(PHOTOS_PREFIX):
+        return entry
+    if entry.startswith(FOLDER_PREFIX):
+        return entry.removeprefix(FOLDER_PREFIX)
+    return f"{DATA_DIR}/{entry}"
+
+
+def entry_from_disk(name: str) -> str | None:
+    """The opposite of ``disk_name``; None for working files."""
+    if name.startswith(_INTERNAL_DIR):
+        return _STATE_PREFIX + name.removeprefix(_INTERNAL_DIR)
+    if name.startswith(f"{DATA_DIR}/"):
+        entry = name.removeprefix(f"{DATA_DIR}/")
+        return None if entry.split("/")[0] in WORKING_DIRS else entry
+    return name if name.startswith(PHOTOS_PREFIX) else FOLDER_PREFIX + name
+
+
+def make_hidden(path: Path) -> None:
+    """On Windows, the dot in the name of ``.laudo`` does not hide it."""
+    if os.name == "nt":
+        import ctypes
+
+        with suppress(AttributeError, OSError):
+            ctypes.windll.kernel32.SetFileAttributesW(str(path), 0x2)  # FILE_ATTRIBUTE_HIDDEN
+
+
 # ---------------------------------------------------------------- project paths
 def is_lau(path: Path) -> bool:
     return path.suffix.lower() == LAU_SUFFIX and not path.is_dir()
 
 
+def is_folder_project(path: Path) -> bool:
+    """Whether ``path`` is an unpacked laudo."""
+    return any((path / disk_name(name)).is_file() for name in _FOLDER_SIGNS)
+
+
+def is_visible_layout(path: Path) -> bool:
+    """Whether ``path`` is an unpacked laudo of when its files were not in ``.laudo/`` (``convert.hide_files``)."""
+    return not is_folder_project(path) and any((path / name).is_file() for name in _FOLDER_SIGNS)
+
+
+def project_exists(project: Path) -> bool:
+    """Whether ``project`` (a ``.lau`` file or an unpacked folder) is still there."""
+    return is_folder_project(project) if project.is_dir() else project.is_file()
+
+
 def project_dir(project: Path) -> Path:
     """The folder of a project (where ``fotos/`` is), given its ``.lau`` file or the folder itself."""
     return project.parent if is_lau(project) else project
+
+
+def project_name(project: Path) -> str:
+    """Name of the laudo: the one of its ``.lau`` file, without extension, or of its folder."""
+    return project.stem if is_lau(project) else project.resolve().name
 
 
 def find_lau_files(folder: Path) -> list[Path]:
@@ -89,11 +154,23 @@ def find_lau_files(folder: Path) -> list[Path]:
     return sorted(p for p in folder.iterdir() if is_lau(p) and not p.name.startswith("."))
 
 
+def projects_in(folder: Path) -> list[Path]:
+    """The laudos that share ``folder`` (and its ``fotos/``): ``.lau`` files and the folder itself, if unpacked."""
+    return [*find_lau_files(folder), *([folder] if is_folder_project(folder) else [])]
+
+
+def is_ambiguous(project: Path) -> bool:
+    """Whether ``project`` is a folder with several ``.lau`` files, without saying which."""
+    return project.is_dir() and not is_folder_project(project) and len(find_lau_files(project)) > 1
+
+
 def lau_path(project: Path) -> Path:
-    """The ``.lau`` file of ``project``. For a folder: its only ``.lau`` file, or, when it has none,
-    ``<folder name>.lau`` (which does not exist yet)."""
-    if is_lau(project):
+    """The ``.lau`` file of ``project``, or the folder itself when it is an unpacked laudo. For another
+    folder: its only ``.lau`` file, or, when it has none, ``<folder name>.lau`` (which does not exist yet)."""
+    if is_lau(project) or is_folder_project(project):
         return project
+    if is_visible_layout(project):
+        raise ProjectFileError(f"O laudo {project} é de uma versão anterior. Abra-o em Arquivo → Abrir laudo… para convertê-lo.")
     found = find_lau_files(project)
     if len(found) > 1:
         raise ProjectFileError(
@@ -119,6 +196,11 @@ def is_text_name(name: str) -> bool:
     return is_context_name(name) and name.lower().endswith(MD_SUFFIX)
 
 
+def is_script_name(name: str) -> bool:
+    """Whether ``name`` is a script that the user may run (``scripts``): a top-level ``.py``."""
+    return "/" not in name and _is_safe(name) and not name.startswith(".") and name.lower().endswith(SCRIPT_SUFFIX)
+
+
 def display_name(name: str) -> str:
     """``name`` as shown to the user: the ``.md`` of the texts is an internal detail."""
     if name == VARIABLES_JSON:
@@ -139,12 +221,29 @@ def upgrade_variables(entries: Mapping[str, bytes]) -> dict[str, bytes]:
     return result
 
 
+def _hidden_root(files: list[str]) -> str | None:
+    """Prefix of the laudo when someone zipped by hand a folder with ``.laudo/`` ("" or ``caso/``)."""
+    for sign in map(disk_name, _FOLDER_SIGNS):
+        for name in files:
+            root = name.removesuffix(sign)
+            if name.endswith(sign) and (not root or (root.endswith("/") and root.count("/") == 1)):
+                if all(n.startswith(root) for n in files):
+                    return root
+    return None
+
+
 def entry_names(names: Iterable[str]) -> dict[str, str]:
     """``{name in the archive: entry name}`` of the files of a ``.lau``.
 
     People also make the file by hand, zipping the project folder or its ``context/``: files inside
     ``context/``, or inside a single folder with everything, count as being at the root."""
     files = [n for n in names if not n.endswith("/")]
+    if PACKED_MARKER in files:
+        return {n: n for n in files}  # everything is where it was in the folder
+    hidden = _hidden_root(files)
+    if hidden is not None:
+        found = {n: entry_from_disk(n.removeprefix(hidden)) for n in files}
+        return {n: entry for n, entry in found.items() if entry is not None}
 
     def known(name: str) -> bool:
         return is_context_name(name) or name in DOCUMENTS
@@ -179,7 +278,7 @@ def digest(data: bytes | None) -> str | None:
     return None if data is None else hashlib.sha256(data).hexdigest()
 
 
-def _is_open_elsewhere(path: Path) -> bool:
+def is_open_elsewhere(path: Path) -> bool:
     """Whether Word or LibreOffice has ``path`` open (their lock files; Word drops up to 2 letters)."""
     locks = [f".~lock.{path.name}#", *(f"~${path.name[n:]}" for n in range(3))]
     return any((path.parent / lock).exists() for lock in locks)
@@ -225,6 +324,17 @@ class _PhotoCopy:
 _photo_copies: dict[Path, _PhotoCopy] = {}
 
 
+def walk(root: Path) -> Iterator[Path]:
+    """Files and folders under ``root``, sorted, without the Python virtual environments (``.venv``): they
+    are large, only work where they were made, and uv makes them again."""
+    for path in sorted(root.iterdir()):
+        if path.is_dir() and (path.name == ".venv" or (path / "pyvenv.cfg").is_file()):
+            continue
+        yield path
+        if path.is_dir() and not path.is_symlink():
+            yield from walk(path)
+
+
 def file_crc(path: Path) -> int:
     crc = 0
     with path.open("rb") as f:
@@ -240,9 +350,9 @@ def sync_to_disk(path: Path) -> None:
 
 
 def _is_safe(name: str) -> bool:
-    """Whether a photo entry can be extracted without leaving its folder."""
+    """Whether an entry can be extracted without leaving its folder."""
     parts = PurePosixPath(name).parts
-    return ".." not in parts and not any(c in name for c in '\\:')
+    return ".." not in parts and not name.startswith("/") and not any(c in name for c in '\\:')
 
 
 def _set_photo_time(path: Path, info: zipfile.ZipInfo) -> None:
@@ -267,7 +377,8 @@ def _replace(src: Path, dest: Path) -> None:
 
 
 class LauFile:
-    """The ``.lau`` file of ``project`` (the file itself, or a folder with a single one).
+    """The ``.lau`` file of ``project`` (the file itself, or a folder with a single one), or an
+    unpacked folder (``is_folder``), whose files are read and written as if they were the entries.
 
     ``shared_model=True`` is for the folders of shared models, which only keep texts, variables and
     data in the archive: their ``.docx`` files always stay loose.
@@ -275,14 +386,16 @@ class LauFile:
 
     def __init__(self, project: Path, *, shared_model: bool = False) -> None:
         self.path = lau_path(project)
-        self.folder = self.path.parent
+        self.is_folder = self.path.is_dir()
+        self.folder = self.path if self.is_folder else self.path.parent
+        self.data_dir = self.folder / DATA_DIR if self.is_folder else self.folder  # texts, documents...
         self._shared_model = shared_model
         self._documents = () if shared_model else DOCUMENTS
 
     @property
     def is_packed(self) -> bool:
-        """Whether the ``.lau`` file exists."""
-        return self.path.is_file()
+        """Whether the ``.lau`` file (or unpacked folder) exists."""
+        return project_exists(self.path)
 
     def create(self) -> None:
         """Create an empty ``.lau`` file, that takes nothing from an older project in the same folder."""
@@ -290,10 +403,39 @@ class LauFile:
             raise ProjectFileError(f"Já existe o arquivo {self.path}.")
         self._write_zip({VARIABLES_JSON: b"{}\n", CAPTIONS_ENTRY: dump_captions({}), MODEL_ENTRY: b""})
 
+    @staticmethod
+    def create_folder(folder: Path) -> "LauFile":
+        """Make ``folder`` (created if needed) an empty unpacked laudo. A ``template.docx``,
+        ``tabelas.docx`` or ``fotos/`` already there is used."""
+        if projects_in(folder) or is_visible_layout(folder):
+            raise ProjectFileError(f"A pasta {folder} já tem um laudo.")
+        folder.mkdir(parents=True, exist_ok=True)
+        if read_loose(context_folder(folder)) or LauFile(folder)._old_internal():
+            raise ProjectFileError(
+                f"A pasta {folder} já tem textos ou dados soltos. Escolha outra pasta ou, se for um laudo de uma "
+                "versão anterior, abra-a em Arquivo → Abrir laudo…."
+            )
+        documents = [folder / name for name in DOCUMENTS if (folder / name).is_file()]
+        for path in documents:
+            if is_open_elsewhere(path):
+                raise ProjectFileError(f"Feche o {path.name} no Word/LibreOffice e tente de novo.")
+        (folder / DATA_DIR).mkdir(exist_ok=True)
+        make_hidden(folder / DATA_DIR)
+        for path in documents:
+            _replace(path, folder / disk_name(path.name))
+        for name, data in {VARIABLES_JSON: b"{}\n", CAPTIONS_ENTRY: dump_captions({})}.items():
+            path = folder / disk_name(name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        return LauFile(folder)
+
     # ------------------------------------------------------------ state next to the file
     def state_dir(self) -> Path:
-        """Working files of this ``.lau``, which only exist while documents are open in Word or an AI
-        session is running. The name is plain ASCII without spaces: it goes in command lines."""
+        """Working files of this laudo, which only exist while an AI session is running (or, for a
+        ``.lau``, documents are open in Word), in ``WORKING_DIRS`` of: ``.laudo/`` of the laudo, or a folder in the
+        ``.laudo/`` next to the ``.lau``. The name is plain ASCII without spaces: it goes in command lines."""
+        if self.is_folder:
+            return self.folder / _WORKSPACE
         slug = re.sub(r"[^A-Za-z0-9]+", "-", self.path.stem).strip("-")[:30] or "laudo"
         return self.folder / _WORKSPACE / f"{slug}-{hashlib.sha256(self.path.name.encode()).hexdigest()[:6]}"
 
@@ -310,13 +452,13 @@ class LauFile:
 
     # ------------------------------------------------------------ older projects
     def _is_alone(self) -> bool:
-        """Whether no other ``.lau`` file shares the folder (and so its loose files)."""
-        return all(p.name == self.path.name for p in find_lau_files(self.folder))
+        """Whether no other laudo shares the folder (and so its loose files)."""
+        return all(p == self.path for p in projects_in(self.folder))
 
     def loose_document(self, name: str) -> Path | None:
         """``name`` (``template.docx``/``tabelas.docx``) loose in the folder, if any."""
-        candidates = [self.folder / name]
-        if name == TABLES_DOCX:
+        candidates = [self.data_dir / name]
+        if name == TABLES_DOCX and not self.is_folder:
             candidates.append(self.folder / "context" / name)
         return next((p for p in candidates if p.is_file()), None)
 
@@ -327,7 +469,7 @@ class LauFile:
         paths = {name: source / name for name in read_loose(source)}
         for name in self._documents:
             document = self.loose_document(name)
-            if document is not None and not _is_open_elsewhere(document):
+            if document is not None and not is_open_elsewhere(document):
                 paths[name] = document
         return paths
 
@@ -350,7 +492,7 @@ class LauFile:
 
     def _old_internal(self) -> dict[str, bytes]:
         """Captions and model name of a project without ``.lau`` file ."""
-        if self._shared_model or not self._is_alone():
+        if self._shared_model or self.is_folder or not self._is_alone():
             return {}
         result: dict[str, bytes] = {}
         captions = _old_captions(self.folder)
@@ -367,14 +509,43 @@ class LauFile:
     ) -> dict[str, bytes]:
         """The ``wanted`` entries of the archive (default: all, including those laudo does not use),
         except the photos (``source``, an older archive, has none of its own: everything is read)."""
+        if self.is_folder and source is None:
+            return {name: path.read_bytes() for name, path in self._folder_files().items() if wanted(name)}
         path = source or self.path
         try:
             with zipfile.ZipFile(path) as zf:
                 names = entry_names(zf.namelist())
-                return {name: zf.read(original) for original, name in names.items()
-                        if wanted(name) and (source is not None or not name.startswith(PHOTOS_PREFIX))}
+                result = {name: zf.read(original) for original, name in names.items()
+                          if wanted(name) and (source is not None or not name.startswith(PHOTOS_PREFIX))}
+                if wanted(HIDDEN_MARKER) and PACKED_MARKER not in names and _hidden_root(list(names)) is not None:
+                    result[HIDDEN_MARKER] = _HIDDEN_TEXT.encode("utf-8")
+                return result
         except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError) as e:
             raise ProjectFileError(f"Não foi possível ler {path}: arquivo inválido ou protegido ({e}).") from e
+
+    def _folder_files(self) -> dict[str, Path]:
+        """``{entry name: file}`` of an unpacked folder. The other files in it (generated documents,
+        ``.docx`` for ``subdoc``) are not part of the laudo, as those next to a ``.lau`` file."""
+        if not self.data_dir.is_dir():
+            return {}
+        found = {p.name: p for p in sorted(self.data_dir.iterdir())
+                 if is_context_name(p.name) or p.name in DOCUMENTS or is_script_name(p.name)}
+        internal = self.folder / _INTERNAL_DIR
+        for path in sorted(internal.rglob("*")):
+            found[_STATE_PREFIX + path.relative_to(internal).as_posix()] = path
+        return {name: p for name, p in found.items() if p.is_file() and not p.name.startswith(".")}
+
+    def watched_files(self) -> list[Path]:
+        """Files of the texts, variables, data and scripts of an unpacked folder, and the folder they
+        are in (empty for a ``.lau`` file)."""
+        if not self.is_folder:
+            return []
+        files = [p for n, p in self._folder_files().items() if is_context_name(n) or is_script_name(n)]
+        return [self.data_dir, *files]
+
+    def read_scripts(self) -> dict[str, bytes]:
+        """``{name: content}`` of the scripts (``is_script_name``), sorted by name."""
+        return dict(sorted(self._read_zip(is_script_name).items())) if self.is_packed else {}
 
     def read_all(self) -> dict[str, bytes]:
         """``{file name: content}`` of the texts, ``variaveis.json`` and ``.json`` data, sorted by name."""
@@ -402,7 +573,7 @@ class LauFile:
 
     def read_data(self) -> dict[str, str]:
         """``{file name: content}`` of the ``.json`` data files; loose ones not in the archive are included."""
-        loose = read_loose(context_folder(self.folder))
+        loose = {} if self.is_folder else read_loose(context_folder(self.folder))
         files = {n: data for n, data in {**loose, **self.read_all()}.items() if n.lower().endswith(JSON_SUFFIX)}
         files.pop(VARIABLES_JSON, None)
         return {n: self._decode(n, data) for n, data in sorted(files.items())}
@@ -429,7 +600,8 @@ class LauFile:
         """Write (or, with None, delete) entries in one go, keeping the others.
         ``context.txt`` is accepted for the variables, and stored as ``variaveis.json``."""
         for name in changes:
-            if not is_context_name(name) and name not in self._documents and not name.startswith(_STATE_PREFIX):
+            if (not is_context_name(name) and not is_script_name(name) and name not in self._documents
+                    and not name.startswith(_STATE_PREFIX)):
                 raise ProjectFileError(f"Nome inválido no arquivo .lau: {name!r}")
         self._update(changes, {})
 
@@ -443,13 +615,14 @@ class LauFile:
             old_variables: bytes | None = None
             originals = dict(originals)
             if self.is_packed:
-                entries = self._read_zip()
+                entries = before = self._read_zip()
                 old_variables = entries.get(CONTEXT_TXT)
             else:
                 entries, sources = self._old_project()
+                before = {}
                 originals |= {path: path.name for path in sources}
             entries = {**self._old_internal(), **upgrade_variables(entries)}
-            if not self._shared_model:
+            if not self._shared_model and not self.is_folder:
                 old_state = (self.folder / _OLD_CAPTIONS, self.folder / _OLD_MODEL_REF)
                 originals |= {path: path.name for path in old_state if path.is_file()}
             data = {n: c.encode("utf-8") if isinstance(c, str) else c for n, c in changes.items()}
@@ -460,6 +633,9 @@ class LauFile:
             entries.update(written)
             if old_variables is not None:  # the conversion drops some comments
                 self._archive(entries, CONTEXT_TXT, old_variables)
+            if self.is_folder:
+                self._write_folder(before, entries)
+                return
             if not self._is_alone():
                 originals = {}  # the other .lau files of the folder may still use them
             for path, name in originals.items():
@@ -475,6 +651,39 @@ class LauFile:
                         path.unlink()
                 self.prune_workspace()
 
+    def _write_folder(self, before: Mapping[str, bytes], entries: Mapping[str, bytes]) -> None:
+        """Write what changed since ``before`` to the files of the unpacked folder; if something
+        fails, what was already written goes back."""
+        written = [n for n, data in entries.items() if before.get(n) != data]
+        unsafe = [n for n in written if not _is_safe(n)]
+        if unsafe:
+            raise ProjectFileError(f"Nomes inválidos: {', '.join(unsafe[:5])}.")
+        removed = [n for n in before if n not in entries]
+        same_file = {n.casefold() for n in written}  # Intro.md -> intro.md, where case does not matter
+        first = [n for n in removed if n.casefold() in same_file]
+        done: list[str] = []
+        try:
+            for name in [*first, *written, *(n for n in removed if n not in first)]:
+                done.append(name)
+                self._put_file(name, entries.get(name))
+        except (LaudoError, OSError):
+            for name in reversed(done):
+                with suppress(LaudoError, OSError):
+                    self._put_file(name, before.get(name))
+            raise
+
+    def _put_file(self, name: str, data: bytes | None) -> None:
+        path = self.folder / disk_name(name)
+        if data is not None:
+            self._write_copy(path, data)
+            return
+        path.unlink(missing_ok=True)
+        for parent in path.parents:
+            if parent == self.folder:
+                break
+            with suppress(OSError):  # not empty
+                parent.rmdir()
+
     @staticmethod
     def _archive(entries: dict[str, bytes], name: str, data: bytes) -> None:
         """Keep ``data`` in ``OLD_FILES_PREFIX``, without replacing another version of ``name``."""
@@ -488,6 +697,8 @@ class LauFile:
     def pack_loose(self) -> list[str]:
         """Bring the loose files of the folder into the ``.lau`` file (creating it, or replacing
         entries with the same name); returns their names."""
+        if self.is_folder:
+            return []  # they are the laudo itself
         with write_lock:
             if not self.is_packed:
                 names = sorted(n for n in self._old_project()[0] if n not in _INTERNAL)
@@ -505,7 +716,7 @@ class LauFile:
         """Bring what earlier versions kept in ``.laudo/`` into the ``.lau`` file (no-op otherwise)."""
         with write_lock:
             base = self.folder / _WORKSPACE
-            if self._shared_model or not self.is_packed or not base.is_dir():
+            if self._shared_model or self.is_folder or not self.is_packed or not base.is_dir():
                 return
             shutil.rmtree(base / "thumbs", ignore_errors=True)  # only a cache
             originals = {
@@ -548,6 +759,38 @@ class LauFile:
         finally:
             tmp.unlink(missing_ok=True)
 
+    def write_new(self, entries: Mapping[str, bytes], files: Mapping[str, Path | None]) -> None:
+        """Create the ``.lau`` file with ``entries``, and with ``files`` (as the photos of ``_write_zip``: they
+        are not loaded in memory), reading everything back; the file is removed if it is not right."""
+        entries = {
+            **entries, PHOTOS_MARKER: _MARKER_TEXT.encode("utf-8"), PACKED_MARKER: _PACKED_TEXT.encode("utf-8"),
+            HIDDEN_MARKER: _HIDDEN_TEXT.encode("utf-8"),
+        }
+        with write_lock:
+            if self.path.exists():
+                raise ProjectFileError(f"Já existe o arquivo {self.path}.")
+            self._write_zip(entries, files)
+            try:
+                with zipfile.ZipFile(self.path) as zf:
+                    wrong = [n for n, data in entries.items() if zf.read(n) != data]
+                    for name, path in files.items():
+                        if path is None:
+                            continue
+                        with zf.open(name) as src:
+                            while src.read(1 << 20):  # checks the CRC of the entry at the end
+                                pass
+                        if zf.getinfo(name).CRC != file_crc(path):
+                            wrong.append(name)
+                if wrong:
+                    raise ProjectFileError(f"Falha ao conferir {self.path}: {', '.join(wrong[:5])}.")
+            except (LaudoError, OSError, KeyError, zipfile.BadZipFile):
+                self.path.unlink(missing_ok=True)
+                raise
+
+    @staticmethod
+    def is_safe_name(name: str) -> bool:
+        return _is_safe(name)
+
     # ------------------------------------------------------------ photos
     @staticmethod
     def _photo_infos(zf: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
@@ -577,11 +820,13 @@ class LauFile:
 
     def has_photos_inside(self) -> bool:
         """Whether the photos of this laudo are the ones in the ``.lau`` file."""
-        return self._photo_copy().inside
+        return not self.is_folder and self._photo_copy().inside
 
     def photos_dir(self) -> Path:
         """The folder with the photos. When they are inside the ``.lau`` file it is a temporary copy:
         changes made there only last after ``save_photos()``."""
+        if self.is_folder:
+            return self.outside_photos_dir
         copy = self._photo_copy()
         return copy.folder if copy.inside else self.outside_photos_dir
 
@@ -722,6 +967,8 @@ class LauFile:
     def document_path(self, name: str) -> Path | None:
         """A file with the current ``name`` (``template.docx``/``tabelas.docx``), to be read: the copy
         open in Word, else a temporary one, else the loose file."""
+        if self.is_folder:
+            return self.loose_document(name)
         with write_lock:
             self.sync_documents()
             data = self._read_zip(lambda n: n == name).get(name) if self.is_packed else None
@@ -736,10 +983,13 @@ class LauFile:
 
     def editable_document(self, name: str) -> Path | None:
         """A copy of ``name`` to open in Word, whose changes come back to the ``.lau`` file
-        (``sync_documents``) until ``close_documents``. A loose document is packed first."""
+        (``sync_documents``) until ``close_documents``. A loose document is packed first. In an
+        unpacked folder it is the document itself."""
+        if self.is_folder:
+            return self.loose_document(name)
         with write_lock:
             loose = self.loose_document(name)
-            if loose is not None and not _is_open_elsewhere(loose):
+            if loose is not None and not is_open_elsewhere(loose):
                 if not self.is_packed:
                     self.update({})
                 elif not self._read_zip(lambda n: n == name):
@@ -763,25 +1013,30 @@ class LauFile:
             raise ProjectFileError(f"Não é um documento .docx: {source}")
         data = source.read_bytes()
         with write_lock:
-            copy = self.documents_dir / name
-            if copy.is_file() and _is_open_elsewhere(copy):
+            if name in self.open_documents():
                 raise ProjectFileError(f"O {name} deste laudo está aberto no Word/LibreOffice. Feche-o e tente de novo.")
+            copy = self.documents_dir / name
             self.sync_documents()
             self.update({name: data})
             if copy.is_file():
                 self._write_copy(copy, data)
                 self._save_documents_state({**self._documents_state(), name: digest(data)})
 
+    def open_documents(self) -> list[str]:
+        """Names of the documents of this laudo that are open in Word or LibreOffice."""
+        folder = self.data_dir if self.is_folder else self.documents_dir
+        return [n for n in self._documents if (folder / n).is_file() and is_open_elsewhere(folder / n)]
+
     def close_documents(self) -> None:
         """Take the last changes and remove the copies that are not open in Word anymore."""
         with write_lock:
-            if not self.is_packed or not self.documents_dir.is_dir():
+            if self.is_folder or not self.is_packed or not self.documents_dir.is_dir():
                 return
             self.sync_documents()
             state = self._documents_state()
             for name in self._documents:
                 path = self.documents_dir / name
-                if path.is_file() and not _is_open_elsewhere(path) and digest(path.read_bytes()) == state.get(name):
+                if path.is_file() and not is_open_elsewhere(path) and digest(path.read_bytes()) == state.get(name):
                     with suppress(OSError):
                         path.unlink()
             if not any((self.documents_dir / name).is_file() for name in self._documents):
@@ -795,7 +1050,7 @@ class LauFile:
         result = DocumentSync()
         with write_lock:
             copies = [n for n in self._documents if (self.documents_dir / n).is_file()]
-            if not copies or not self.is_packed:
+            if self.is_folder or not copies or not self.is_packed:
                 return result
             state = self._documents_state()
             packed = self._read_zip(lambda n: n in copies)

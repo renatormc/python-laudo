@@ -68,8 +68,7 @@ def test_invalid_paths_keep_the_dialog_open(qapp, source: Path, tmp_path: Path, 
 def test_window_overwrites_the_document_by_default(qapp, source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from laudo.gui.main_window import MainWindow
 
-    store = LauFile(tmp_path / "caso.lau")
-    store.create()
+    store = LauFile.create_folder(tmp_path)
     window = MainWindow(store.path)
     try:
         monkeypatch.setattr(CompileDialog, "exec", lambda _self: QDialog.DialogCode.Rejected)

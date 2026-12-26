@@ -8,7 +8,7 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-from laudo.lau_file import TABLES_DOCX, LauFile, lau_path
+from laudo.lau_file import TABLES_DOCX, LauFile, lau_path, project_dir
 from laudo.custom_types import RenderEnv
 from laudo.errors import TableNotFoundError
 from laudo.subdoc import new_subdoc
@@ -23,7 +23,10 @@ TABLES_FILENAME = TABLES_DOCX
 def tables_candidates(workdir: Path) -> list[Path]:
     """Where ``tabelas.docx`` is looked for, in order."""
     lau = lau_path(workdir)
-    return [lau, lau.parent / TABLES_FILENAME, lau.parent / "context" / TABLES_FILENAME]
+    if lau.is_dir():
+        return [LauFile(lau).data_dir / TABLES_FILENAME]
+    folder = project_dir(lau)
+    return [lau, folder / TABLES_FILENAME, folder / "context" / TABLES_FILENAME]
 
 
 def find_tables_file(workdir: Path) -> Path | None:

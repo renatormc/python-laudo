@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from .errors import LaudoError
-from .lau_file import lau_path, project_dir
+from .lau_file import lau_path, project_dir, project_name
 
 DEFAULT_OUTPUT_NAME = "laudo"
 FOLDER_PLACEHOLDER = "{pasta}"
@@ -114,11 +114,11 @@ def validate_output_name(name: str) -> None:
 
 def output_stem(project: Path, config: Config | None = None) -> str:
     """Generated file name (no extension), with ``{pasta}`` replaced by the name of the folder and
-    ``{arquivo}`` by the name of the ``.lau`` file."""
+    ``{arquivo}`` by the name of the ``.lau`` file (or unpacked folder)."""
     config = config or load_config()
     name = _strip_doc_suffix(config.output_name.strip()) or DEFAULT_OUTPUT_NAME
     if FILE_PLACEHOLDER in name:
-        name = name.replace(FILE_PLACEHOLDER, lau_path(project).stem)
+        name = name.replace(FILE_PLACEHOLDER, project_name(lau_path(project)))
     return name.replace(FOLDER_PLACEHOLDER, project_dir(project).resolve().name)
 
 

@@ -11,7 +11,7 @@ from laudo.errors import LaudoError
 from laudo.lau_file import CAPTIONS_ENTRY, CONFLICTS_PREFIX, OLD_FILES_PREFIX, LauFile
 from laudo.core import _build_context
 from laudo.globals.table_func import find_tables_file
-from laudo.project_files import read_template_name, save_project_as_model, write_variables
+from laudo.project_files import read_template_name, write_variables
 from laudo.config import Config, default_output, save_config
 from laudo.template import get_template
 from laudo.variables import make_variable
@@ -168,11 +168,7 @@ def test_shared_model_keeps_its_template_loose(tmp_path: Path) -> None:
     model = tmp_path / "modelos" / "local"
     model.mkdir(parents=True)
     (model / "template.docx").write_bytes(_docx("modelo"))
-    save_config(Config(templates_folder=str(tmp_path / "modelos")))
-    project = tmp_path / "caso"
-    project.mkdir()
-    LauFile(project).update({"a.md": "x", "template.docx": _docx("do caso")})
-    assert save_project_as_model(project, "local") == ["a.md"]
+    LauFile(model, shared_model=True).update({"a.md": "x"})
     assert _first_paragraph(model / "template.docx") == "modelo"
     assert LauFile(model).names() == ["a.md"]
 

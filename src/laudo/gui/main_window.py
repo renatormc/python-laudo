@@ -1,12 +1,13 @@
 import json
 import os
+import shutil
 import sys
 import tempfile
 import traceback
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QUrl, QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QFile, QUrl, QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QColor, QIcon, QKeySequence, QPainter, QPaintEvent, QPalette, QPen, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,34 +22,49 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QStackedWidget,
     QStatusBar,
     QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from typing import TYPE_CHECKING
 
-from .. import photos, updates
+from .. import convert, photos, scripts, updates
 from ..ai import SessionCheck
 from ..config import Config, config_path, default_compile_paths, default_output, load_config
 from ..errors import LaudoError, TemplateNotFoundError
-from ..lau_file import LAU_SUFFIX, TEMPLATE_DOCX, LauFile, display_name, find_lau_files, is_lau, project_dir
-from ..images import list_images
+from ..lau_file import (
+    DATA_DIR,
+    DOCUMENTS,
+    LAU_SUFFIX,
+    TEMPLATE_DOCX,
+    LauFile,
+    decode,
+    display_name,
+    find_lau_files,
+    is_folder_project,
+    is_lau,
+    is_visible_layout,
+    project_dir,
+    project_exists,
+)
 from ..globals.table_func import TABLES_FILENAME, create_tables_file
 from ..project_files import (
-    copy_model_to_project,
-    existing_model_files,
-    list_templates,
-    model_dir,
-    model_text_names,
+    create_from_model,
+    list_models,
+    has_case_data,
     project_model_files,
     read_template_name,
     save_project_as_model,
+    saved_model_names,
+    saved_model_path,
 )
 from ..recent import add_recent, clear_recent, recent_files, remove_recent
 from .agent_api import AgentApi, JsonDict, Reply, flag
@@ -251,19 +267,32 @@ class TextDialog(QDialog):
             self.text.find(text)
 
 
+def _to_trash(path: Path) -> bool:
+    return bool(QFile.moveToTrash(str(path)))
+
+
+def _delete(path: Path) -> bool:
+    try:
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
+    except OSError:
+        return False
+    return True
+
+
 class MainWindow(QMainWindow):
-    """Main window: editor of the project's texts and variables (a ``.lau`` file), actions in the toolbar.
+    """Main window: editor of the project's texts and variables (a folder; a ``.lau`` file is unpacked to be edited), actions in the toolbar.
     Results and warnings are shown in dialogs; the status bar only has what needs no attention."""
 
     def __init__(self, path: Path | None = None):
         super().__init__()
         self._pool = QThreadPool.globalInstance()
         self._busy = False
+        self._asking = False  # a dialog opened by the agent waits for the user
         self._workers: set[_Worker] = set()
         self._image_editor: ImageEditor | None = None
         self._notice: QMessageBox | None = None
         self._busy_actions: list[QAction] = []
-        self._project_path: Path | None = None  # the open .lau file
+        self._project_path: Path | None = None  # folder of the open laudo
         self.agent_api = AgentApi(self)
         self._init_ui()
         self._apply_editor_font()
@@ -298,22 +327,24 @@ class MainWindow(QMainWindow):
         self.new_action = a("&Novo texto…", self._on_new_text, shortcut=QKeySequence.StandardKey.New,
                             busy=True, tip="Cria um texto no laudo")
         self.new_lau_action = a("Novo &laudo…", self._on_new_lau, shortcut="Ctrl+Shift+N", busy=True,
-                                tip="Cria um arquivo .lau. As fotos ficam dentro dele")
+                                tip="Cria a pasta de um novo laudo")
         self.open_action = a("&Abrir laudo…", self._on_open, shortcut=QKeySequence.StandardKey.Open,
-                             icon="folder", short="Abrir", busy=True, tip="Abre um arquivo .lau")
-        self.open_folder_action = a("Abrir &pasta do laudo", self._on_open_folder,
-                                    tip="Abre no gerenciador de arquivos a pasta onde está o arquivo .lau")
-        self.import_action = a("&Converter pasta antiga…", self._on_import_folder, busy=True,
-                               tip="Reúne num arquivo .lau os arquivos soltos de um laudo feito em versão anterior")
+                             icon="folder", short="Abrir", busy=True, tip="Abre a pasta de um laudo")
+        self.open_lau_action = a("Abrir .lau para &edição…", self._on_open_lau, busy=True,
+                                 tip="Descompacta um arquivo .lau numa pasta com o mesmo nome e a abre")
+        self.open_folder_action = a("Mostrar no &gerenciador de arquivos", self._on_open_folder,
+                                    tip="Abre no gerenciador de arquivos a pasta do laudo")
         self.save_action = a("&Salvar", self._on_save, shortcut=QKeySequence.StandardKey.Save,
                              icon="save", busy=True,
                              tip="Salva todos os arquivos alterados (Ctrl+S)")
-        self.close_action = a("&Fechar laudo", self._on_close_lau, shortcut="Ctrl+W",
-                              tip="Fecha o laudo aberto e volta à tela inicial")
+        self.close_action = a("&Voltar à tela inicial", self._on_close_lau, shortcut="Ctrl+W",
+                              tip="Sai do laudo aberto, que continua descompactado na pasta")
+        self.pack_action = a("&Fechar laudo (compactar em .lau)", self._on_pack,
+                             tip="Guarda a pasta do laudo num arquivo .lau com o mesmo nome e volta à tela inicial")
         self.new_model_action = a("Novo a partir de &modelo…", self._on_new_from_model, busy=True,
-                                  tip="Copia os arquivos de um modelo compartilhado para este laudo e seleciona o template")
+                                  tip="Escolhe um dos modelos e cria um laudo novo com os textos, as variáveis e o template dele")
         self.save_model_action = a("Salvar como mo&delo…", self._on_save_as_model, busy=True,
-                                   tip="Copia os textos e as variáveis deste laudo para um modelo compartilhado")
+                                   tip="Guarda os textos, as variáveis, os scripts, o template e as tabelas deste laudo num modelo (.lau)")
         quit_action = a("Sai&r", self._quit, shortcut=QKeySequence.StandardKey.Quit)
 
         self.gen_action = a("Gerar laudo", self._on_gen, icon="gen", shortcut="F5", busy=True,
@@ -333,15 +364,28 @@ class MainWindow(QMainWindow):
         self.tables_action = a("Editar tabelas", self._on_edit_tables, icon="tables", short="Tabelas", busy=True,
                                tip="Abre no Word/LibreOffice o tabelas.docx deste laudo (tabelas inseridas\n"
                                    "no texto com table(título)); se não existir, cria um com os estilos do template")
+        self.new_script_action = a("&Novo script…", self._on_new_script, busy=True,
+                                   tip="Cria um script em Python, executado só quando você clicar nele")
+        self.run_script_action = a("Executar o script &aberto", self._on_run_current_script, shortcut="Shift+F5", busy=True,
+                                   tip="Salva e executa o script aberto no editor")
+        self.addActions([self.new_script_action, self.run_script_action])  # the menu is rebuilt; the shortcut stays
+        self.scripts_menu = QMenu("Script&s", self)
+        self.scripts_menu.setToolTipsVisible(True)
+        self.scripts_menu.aboutToShow.connect(self._fill_scripts_menu)
+        scripts_action = self.scripts_menu.menuAction()
+        scripts_action.setIcon(theme.icon("script"))
+        scripts_action.setIconText(" Scripts")
+        scripts_action.setToolTip("Scripts em Python deste laudo: clique em um para executá-lo")
+        self._busy_actions.append(scripts_action)
         self.ai_action = a("Agente de IA", self._on_ai, icon="ai", shortcut="Ctrl+Shift+I", busy=True,
                            tip="Abre o painel do agente de IA (Claude Code, opencode ou Antigravity) e o inicia\n"
-                               "neste laudo, instruído a editar os textos e as legendas das fotos sem mexer em\n"
+                               "neste laudo, instruído a editar os textos, as legendas e os scripts sem mexer em\n"
                                "seções, imagens, tabelas e referências")
         self.ai_check_action = a("Conferir marcações após a IA", self._on_ai_check, busy=True,
                                  tip="Compara os textos com o início da última sessão de IA e lista\n"
                                      "seções, imagens, tabelas, referências e variáveis alteradas")
         self.ai_undo_action = a("Desfazer edição da IA", self._on_ai_undo, busy=True,
-                                tip="Volta os textos ao que eram no início da última sessão de IA")
+                                tip="Volta os textos, as legendas e os scripts ao que eram no início da última sessão de IA")
         self.settings_action = a("&Preferências…", self._on_settings, icon="settings", shortcut="Ctrl+,", busy=True)
         guide_action = a("&Guia do usuário", self._open_user_guide, shortcut="F1")
         self.update_action = a("&Verificar atualizações…", self._on_check_updates,
@@ -349,22 +393,26 @@ class MainWindow(QMainWindow):
 
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu("&Arquivo")
-        file_menu.addActions([self.new_lau_action, self.open_action])
+        file_menu.addActions([self.new_lau_action, self.new_model_action, self.open_action, self.open_lau_action])
         self.recent_menu = file_menu.addMenu("Abrir &recentes")
         self.recent_menu.setToolTipsVisible(True)
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
         self._busy_actions.append(self.recent_menu.menuAction())
-        file_menu.addActions([self.open_folder_action, self.import_action])
+        file_menu.addAction(self.open_folder_action)
         file_menu.addSeparator()
-        file_menu.addActions([self.new_action, self.save_action, self.close_action])
+        file_menu.addActions([self.new_action, self.save_action])
         file_menu.addSeparator()
-        file_menu.addActions([self.new_model_action, self.save_model_action])
+        file_menu.addActions([self.pack_action, self.close_action])
+        file_menu.addSeparator()
+        file_menu.addAction(self.save_model_action)
         file_menu.addSeparator()
         file_menu.addAction(quit_action)
         laudo_menu = menu_bar.addMenu("&Laudo")
         laudo_menu.addActions([self.gen_action, self.compile_action, self.captions_action, self.context_action])
         laudo_menu.addSeparator()
         laudo_menu.addActions([self.template_action, self.import_template_action, self.tables_action])
+        laudo_menu.addSeparator()
+        laudo_menu.addMenu(self.scripts_menu)
         laudo_menu.addSeparator()
         laudo_menu.addActions([self.ai_action, self.ai_check_action, self.ai_undo_action])
         settings_menu = menu_bar.addMenu("&Configurações")
@@ -397,6 +445,10 @@ class MainWindow(QMainWindow):
         toolbar.addSeparator()
         toolbar.addAction(self.template_action)
         toolbar.addAction(self.tables_action)
+        toolbar.addAction(self.scripts_menu.menuAction())
+        scripts_button = toolbar.widgetForAction(self.scripts_menu.menuAction())
+        if isinstance(scripts_button, QToolButton):
+            scripts_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         toolbar.addSeparator()
         toolbar.addAction(self.ai_action)
         self.addToolBar(toolbar)
@@ -404,6 +456,7 @@ class MainWindow(QMainWindow):
         self.editor = ProjectEditor()
         self.editor.dirty_changed.connect(self._update_title)
         self.editor.message.connect(self._show_message)
+        self.editor.run_requested.connect(self._on_run_script)
 
         self.editor.notice.connect(lambda text: self._notify("Laudo", text))
 
@@ -440,16 +493,22 @@ class MainWindow(QMainWindow):
         """Shown while no laudo is open."""
         title = QLabel("Nenhum laudo aberto")
         theme.set_role(title, "title")
-        hint = QLabel("Abra um arquivo .lau ou crie um novo. Para pôr fotos nele, use Imagens → Adicionar….")
+        hint = QLabel("Abra a pasta de um laudo, descompacte um .lau para editá-lo ou crie um laudo novo.")
         theme.set_role(hint, "muted")
         open_btn = QPushButton("Abrir laudo…")
         open_btn.clicked.connect(self.open_action.trigger)
+        open_lau_btn = QPushButton("Abrir .lau para edição…")
+        open_lau_btn.clicked.connect(self.open_lau_action.trigger)
         new_btn = QPushButton("Novo laudo…")
         new_btn.clicked.connect(self.new_lau_action.trigger)
+        new_model_btn = QPushButton("Novo a partir de modelo…")
+        new_model_btn.clicked.connect(self.new_model_action.trigger)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         buttons.addWidget(open_btn)
+        buttons.addWidget(open_lau_btn)
         buttons.addWidget(new_btn)
+        buttons.addWidget(new_model_btn)
         buttons.addStretch(1)
         self.recent_title = QLabel("Abertos recentemente")
         self.recent_list = QListWidget()
@@ -487,7 +546,8 @@ class MainWindow(QMainWindow):
         """Recent files of the welcome page."""
         self.recent_list.clear()
         for path in recent_files():
-            item = QListWidgetItem(f"{path.stem}\n{path.parent}", self.recent_list)
+            name = f"{path.stem} (compactado)" if path.suffix.lower() == LAU_SUFFIX else path.name
+            item = QListWidgetItem(f"{name}\n{path.parent}", self.recent_list)
             item.setToolTip(str(path))
             item.setData(Qt.ItemDataRole.UserRole, str(path))
         count = self.recent_list.count()
@@ -557,6 +617,7 @@ class MainWindow(QMainWindow):
     def _update_title(self) -> None:
         path = self._project_path
         self.close_action.setEnabled(path is not None and not self._busy)
+        self.pack_action.setEnabled(path is not None and not self._busy)
         if path is None:
             self.setWindowTitle("Laudo")
             self.folder_label.setText("Nenhum laudo aberto")
@@ -566,11 +627,15 @@ class MainWindow(QMainWindow):
         self.folder_label.setText(str(path))
 
     def _dialog_dir(self) -> str:
+        return str(project_dir(self._project_path) if self._project_path is not None else Path.cwd())
+
+    def _laudos_dir(self) -> str:
+        """Where the open laudo is, to look for others."""
         return str(self._project_path.parent if self._project_path is not None else Path.cwd())
 
     def _open_path(self, path: Path | None) -> None:
-        """Open a ``.lau`` file, or the one of a folder (None: the current folder, without insisting
-        when there is none: the program may have been started from the applications menu)."""
+        """Open the folder of a laudo, or unpack a ``.lau`` file, or the one of a folder (None: the current
+        folder). In a folder without a laudo, offers to create one in a subfolder."""
         found: Path | None = None
         select: str | None = None
         try:
@@ -580,6 +645,8 @@ class MainWindow(QMainWindow):
                     raise LaudoError(f"Pasta ou arquivo não encontrado: {path}")
                 if path.is_file() and not is_lau(path):
                     path, select = path.parent, path.name  # e.g. a .md of an older project
+                if path.name == DATA_DIR and is_folder_project(path.parent):
+                    path = path.parent
             found = self._find_project(path or Path.cwd(), explicit=path is not None)
         except (LaudoError, OSError) as e:
             QMessageBox.critical(self, "Erro ao abrir", str(e))
@@ -589,71 +656,88 @@ class MainWindow(QMainWindow):
             self._close_project()
 
     def _find_project(self, path: Path, explicit: bool) -> Path | None:
+        """The folder to open for ``path``; None if the user gives up."""
         if is_lau(path):
+            return self._unpack(path)
+        if is_folder_project(path):
             return path
+        if is_visible_layout(path):
+            return self._hide_files(path)
         found = find_lau_files(path)
-        if len(found) > 1:
-            name, ok = QInputDialog.getItem(
-                self, "Abrir laudo", f"Laudos em {path}:", [p.name for p in found], 0, False
-            )
-            return path / name if ok else None
         if found:
-            return found[0]
-        lau = LauFile(path)
-        old = lau.has_old_project()
-        if not old and not explicit:
-            return None
-        if old and not explicit and not (path / "context.txt").is_file() and not (path / ".laudo").is_dir():
-            return None  # some .md or .json in a folder do not make a laudo
-        if old:
-            question = (
-                f"A pasta {path} tem um laudo no formato antigo (arquivos soltos).\n\nReunir tudo no arquivo "
-                f"{lau.path.name}? Os arquivos soltos "
-                "são apagados depois de copiados para dentro dele."
+            name = found[0].name
+            if len(found) > 1:
+                name, ok = QInputDialog.getItem(self, "Abrir laudo", f"Laudos em {path}:", [p.name for p in found], 0, False)
+                if not ok:
+                    return None
+            return self._unpack(path / name)
+        signs = ("context.txt", "context", "context.zip", DATA_DIR, *DOCUMENTS)  # some .md or .json do not make a laudo
+        if LauFile(path).has_old_project() and any((path / name).exists() for name in signs):
+            answer = QMessageBox.question(
+                self, "Abrir laudo",
+                f"A pasta {path} tem um laudo feito em uma versão anterior.\n\nConvertê-lo? Ele continua na mesma "
+                "pasta, e o que mudar de formato é guardado também no original, em .laudo/interno/antigo/.",
             )
-        else:
-            question = f"Não há nenhum arquivo .lau em {path}.\n\nCriar {lau.path.name}?"
-        if QMessageBox.question(self, "Abrir laudo", question) != QMessageBox.StandardButton.Yes:
+            if answer != QMessageBox.StandardButton.Yes:
+                return None
+            convert.upgrade_folder(path)
+            return path
+        if not explicit and _is_default_folder(path):
             return None
-        if old:
-            lau.pack_loose()
-        else:
-            lau.create()
-        self._offer_photos(lau.path)
-        return lau.path
+        return self._create_inside(path)
 
-    def _offer_photos(self, project: Path) -> None:
-        """New file next to a ``fotos/`` folder: offer to move the photos into it, their default place."""
-        title = "Fotos do laudo"
-        if photos.photos_inside(project):
-            return
-        count = len(list_images(project))
-        if not count:
-            return
-        others = photos.shares_folder(project)
-        question = (
-            f"A pasta fotos/ ao lado do {project.name} tem {count} foto(s).\n\n"
-            + (f"Copiá-las para dentro do laudo? A pasta será mantida, porque também é usada por {', '.join(others)}."
-               if others else "Movê-las para dentro do laudo? A pasta deixa de ser necessária.")
-            + "\n\nSe responder Não, o laudo usa as fotos da pasta. Dá para trocar depois, em Imagens."
+    def _create_inside(self, parent: Path) -> Path | None:
+        """Offer to create a laudo in a subfolder of ``parent``, blank or from a model; None if the user gives up."""
+        title = "Novo laudo"
+        box = QMessageBox(
+            QMessageBox.Icon.Question, title,
+            f"Não há nenhum laudo em {parent}.\n\nCriar um laudo novo dentro dela, em uma subpasta?",
+            QMessageBox.StandardButton.Cancel, self,
         )
-        if QMessageBox.question(self, title, question) != QMessageBox.StandardButton.Yes:
-            return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        error = ""
-        try:
-            failed = photos.import_photos(project)
-            if failed:
-                error = (
-                    "As fotos já estão no laudo, mas não foi possível apagar estas da pasta fotos/: "
-                    f"{', '.join(p.name for p in failed[:10])}. Pode apagá-las você mesmo."
-                )
-        except (LaudoError, OSError) as e:
-            error = f"Não foi possível mover as fotos: {e}"
-        finally:
-            QApplication.restoreOverrideCursor()
-        if error:
-            QMessageBox.warning(self, title, error)
+        blank = box.addButton("Em branco", QMessageBox.ButtonRole.AcceptRole)
+        from_model = box.addButton("A partir de modelo…", QMessageBox.ButtonRole.AcceptRole)
+        box.button(QMessageBox.StandardButton.Cancel).setText("Cancelar")
+        box.setDefaultButton(blank)
+        box.exec()
+        model: str | None = None
+        if box.clickedButton() is from_model:
+            model = self._choose_template(title, "Modelo:", False)
+            if model is None:
+                return None
+        elif box.clickedButton() is not blank:
+            return None
+        name = "laudo"
+        while True:
+            name, ok = QInputDialog.getText(self, title, f"Nome da pasta do laudo, em {parent}:", text=name)
+            name = name.strip()
+            if not ok:
+                return None
+            if not name or name.startswith(".") or name.endswith(".") or any(c in name for c in '/\\:*?"<>|'):
+                QMessageBox.warning(self, title, f"Nome inválido: {name!r}.")
+                continue
+            try:
+                if model is None:
+                    LauFile.create_folder(parent / name)
+                else:
+                    create_from_model(model, parent / name)
+                return parent / name
+            except (LaudoError, OSError) as e:
+                QMessageBox.warning(self, title, str(e))
+
+    def _hide_files(self, folder: Path) -> Path:
+        """Convert a laudo of when its files were visible in the folder. They are only moved, so it does not ask."""
+        convert.hide_files(folder)
+        text = (
+            f"Os arquivos do laudo (textos, variáveis, template e tabelas) foram para a subpasta oculta {DATA_DIR}, em:\n{folder}\n\n"
+            "As fotos e os documentos gerados continuam onde estavam. Para editar os textos, o template e as tabelas, use esta janela."
+        )
+        if LauFile(folder).read_scripts():
+            text += (
+                "\n\nO preprocess.py agora é um script como os outros: não roda mais ao gerar o laudo, só quando você o executa "
+                f"no menu Scripts. Se ele lê ou grava esses arquivos, acrescente {DATA_DIR}/ aos caminhos (ex.: {DATA_DIR}/variaveis.json)."
+            )
+        self._notify("Laudo", text)
+        return folder
 
     def _load(self, project: Path, select: str | None = None) -> None:
         try:
@@ -664,7 +748,7 @@ class MainWindow(QMainWindow):
             return
         self._project_path = project
         add_recent(project)
-        os.chdir(project.parent)
+        os.chdir(project_dir(project))
         self.editor.setEnabled(True)
         self.pages.setCurrentIndex(1)
         self._update_title()
@@ -754,7 +838,16 @@ class MainWindow(QMainWindow):
     def _on_open(self) -> None:
         if not self._maybe_save():
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Abrir laudo", self._dialog_dir(), f"Laudos (*{LAU_SUFFIX})")
+        path = QFileDialog.getExistingDirectory(self, "Abrir laudo: escolha a pasta dele", self._laudos_dir())
+        if path:
+            self._open_path(Path(path))
+
+    def _on_open_lau(self) -> None:
+        if not self._maybe_save():
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Abrir .lau para edição", self._laudos_dir(), f"Laudos (*{LAU_SUFFIX})"
+        )
         if path:
             self._open_path(Path(path))
 
@@ -778,9 +871,9 @@ class MainWindow(QMainWindow):
         self._fill_recent_list()
 
     def _open_recent(self, path: Path) -> None:
-        if not path.is_file():
+        if not project_exists(path) and not is_visible_layout(path):
             answer = QMessageBox.question(
-                self, "Abrir recentes", f"O arquivo não foi encontrado:\n{path}\n\nTirá-lo da lista de recentes?"
+                self, "Abrir recentes", f"O laudo não foi encontrado:\n{path}\n\nTirá-lo da lista de recentes?"
             )
             if answer == QMessageBox.StandardButton.Yes:
                 remove_recent(path)
@@ -792,30 +885,120 @@ class MainWindow(QMainWindow):
     def _on_new_lau(self) -> None:
         if not self._maybe_save():
             return
-        # Never overwrites: an existing file is refused below, so the dialog must not offer it.
+        self._create_laudo("Novo laudo", LauFile.create_folder)
+
+    def _create_laudo(self, title: str, create: Callable[[Path], object]) -> None:
+        """Ask for the folder of a new laudo, ``create`` it and open it."""
+        # Never overwrites: a folder with a laudo is refused by create, so the dialog must not offer it.
         chosen, _ = QFileDialog.getSaveFileName(
-            self, "Novo laudo", str(Path(self._dialog_dir()) / f"laudo{LAU_SUFFIX}"), f"Laudos (*{LAU_SUFFIX})",
+            self, f"{title}: nome da pasta", str(Path(self._laudos_dir()) / "laudo"), "Pastas (*)",
             options=QFileDialog.Option.DontConfirmOverwrite,
         )
         if not chosen:
             return
         path = Path(chosen)
-        if path.suffix.lower() != LAU_SUFFIX:
-            path = path.with_name(path.name + LAU_SUFFIX)
+        if path.suffix.lower() == LAU_SUFFIX:
+            path = path.with_suffix("")
         try:
-            LauFile(path).create()
+            create(path)
         except (LaudoError, OSError) as e:
-            QMessageBox.critical(self, "Novo laudo", str(e))
+            QMessageBox.critical(self, title, str(e))
             return
-        self._offer_photos(path)
         self._load(path)
 
-    def _on_import_folder(self) -> None:
-        if not self._maybe_save():
+    # ------------------------------------------------------------ .lau file (stored) <-> folder (being edited)
+    def _unpack(self, lau: Path) -> Path | None:
+        """Unpack a ``.lau`` file, which goes to the trash, and return its folder; None if the user gives up."""
+        title = "Abrir para edição"
+        dest = convert.other_format(lau)
+        if not lau.is_file():
+            raise LaudoError(f"Arquivo não encontrado: {lau}")
+        answer = QMessageBox.question(
+            self, title,
+            f"Para ser editado, o {lau.name} precisa ser descompactado na pasta:\n{dest}\n\nO arquivo .lau vai para a "
+            "lixeira; para criá-lo de novo, use Arquivo → Fechar laudo. Descompactar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return None
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            photos_outside = not photos.photos_inside(lau)
+            left = convert.unpack(lau, dest)
+            scripts.after_unpack(dest)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if self._discard_original(lau, title):
+            remove_recent(lau)
+        self._tell_left_out(lau, dest, left, photos_outside, title)
+        return dest
+
+    def _on_pack(self) -> None:
+        """Store the open laudo as a ``.lau`` file and go back to the welcome page."""
+        project = self._project()
+        if project is None or self._busy:
             return
-        path = QFileDialog.getExistingDirectory(self, "Converter pasta antiga", self._dialog_dir())
-        if path:
-            self._open_path(Path(path))
+        title = "Fechar laudo"
+        if self.ai_panel.is_running():
+            QMessageBox.information(self, title, "Encerre o agente de IA antes de fechar o laudo.")
+            return
+        if not self._maybe_save() or not self._maybe_save_captions():
+            return
+        dest = convert.other_format(project)
+        error = ""
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            convert.pack(project, dest)
+            scripts.freeze_approval(project)
+        except (LaudoError, OSError) as e:
+            error = str(e)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if error:
+            QMessageBox.critical(self, title, error)
+            return
+        if self._image_editor is not None:
+            self._image_editor.close()
+        self.ai_dock.hide()
+        self._close_project()
+        os.chdir(dest.parent)  # Windows does not remove the current folder
+        add_recent(dest)
+        if self._discard_original(project, title):
+            remove_recent(project)
+        self._fill_recent_list()
+        self.status_label.setText(f"Laudo compactado em {dest}")
+
+    def _discard_original(self, original: Path, title: str) -> bool:
+        if _to_trash(original):
+            return True
+        answer = QMessageBox.question(
+            self, title,
+            f"O laudo foi convertido, mas não foi possível mover o original para a lixeira:\n{original}\n\n"
+            "Apagá-lo definitivamente? Se responder Não, as duas versões ficam, e será preciso tirar uma "
+            "delas de lá para compactar ou descompactar o laudo de novo.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        if _delete(original):
+            return True
+        QMessageBox.warning(self, title, f"Não foi possível apagar:\n{original}")
+        return False
+
+    def _tell_left_out(self, lau: Path, folder: Path, documents: list[str], photos_outside: bool, title: str) -> None:
+        """What a ``.lau`` of an earlier version used from the folder where it was."""
+        fotos = lau.parent / "fotos"
+        if photos_outside and fotos.is_dir():
+            self._notify(title, (
+                f"As fotos foram copiadas para dentro da pasta do laudo. A pasta {fotos} continua lá; "
+                "se nenhum outro laudo a usa, você pode apagá-la."
+            ))
+        if documents:
+            self._notify(title, (
+                f"Estes documentos continuam em {lau.parent}:\n"
+                + "\n".join(f"  • {n}" for n in documents[:10]) + ("\n  …" if len(documents) > 10 else "")
+                + f"\n\nSe o template usa algum deles com subdoc, copie-o para {folder}."
+            ))
 
     def _on_open_folder(self) -> None:
         project = self._project()
@@ -823,25 +1006,23 @@ class MainWindow(QMainWindow):
             return
         folder = project_dir(project)
         if not folder.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
-            QMessageBox.critical(self, "Abrir pasta do laudo", f"Não foi possível abrir:\n{folder}")
+            QMessageBox.critical(self, "Mostrar no gerenciador de arquivos", f"Não foi possível abrir:\n{folder}")
 
     def _on_save(self) -> None:
         self._save()
 
     def _choose_template(self, title: str, label: str, editable: bool) -> str | None:
         try:
-            templates = list_templates()
+            templates = saved_model_names() if editable else list_models()
         except LaudoError as e:
             QMessageBox.warning(self, title, str(e))
             return None
         current = read_template_name(self._project_path) or "" if self._project_path is not None else ""
-        if editable and current and current not in templates:
-            templates.insert(0, current)
         if not templates and not editable:  # when editable, the name of the first model can be typed
             QMessageBox.information(
                 self, title,
-                "A pasta de modelos ainda não tem nenhum modelo (subpasta). Para criar um a partir de um laudo, "
-                "use Arquivo → Salvar como modelo….",
+                "A pasta de modelos ainda não tem nenhum modelo (subpasta ou arquivo .lau). Para criar um a partir de "
+                "um laudo, use Arquivo → Salvar como modelo….",
             )
             return None
         index = templates.index(current) if current in templates else 0
@@ -851,36 +1032,11 @@ class MainWindow(QMainWindow):
 
     def _on_new_from_model(self) -> None:
         title = "Novo a partir de modelo"
-        project = self._project()
-        if project is None or not self._maybe_save():
+        if not self._maybe_save():
             return
-        name = self._choose_template(title, "Modelo (os arquivos dele, exceto .docx, são copiados para este laudo):", False)
-        if name is None:
-            return
-        try:
-            existing = existing_model_files(name, project)
-        except (LaudoError, OSError) as e:
-            QMessageBox.warning(self, title, str(e))
-            return
-        overwrite = True
-        if existing:
-            answer = QMessageBox.question(
-                self, title,
-                "Estes arquivos já existem no laudo:\n" + "\n".join(f"  • {display_name(n)}" for n in existing)
-                + "\n\nSubstituir pelos do modelo? (Não = manter os atuais e copiar só os que faltam)",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.No,
-            )
-            if answer == QMessageBox.StandardButton.Cancel:
-                return
-            overwrite = answer == QMessageBox.StandardButton.Yes
-        try:
-            copied = copy_model_to_project(name, project, overwrite=overwrite)
-        except (LaudoError, OSError) as e:
-            QMessageBox.critical(self, title, str(e))
-            return
-        self._load(project)
-        QMessageBox.information(self, title, f"Modelo '{name}' selecionado; {len(copied)} arquivo(s) copiado(s).")
+        name = self._choose_template(title, "Modelo:", False)
+        if name is not None:
+            self._create_laudo(title, lambda path: create_from_model(name, path))
 
     def _on_save_as_model(self) -> None:
         title = "Salvar como modelo"
@@ -889,35 +1045,37 @@ class MainWindow(QMainWindow):
             return
         try:
             files = list(project_model_files(project))
+            case_data = has_case_data(project)
+            name = self._choose_template(title, "Nome do modelo (escolha um para substituí-lo ou digite um nome novo):", True)
+            if name is None:
+                return
+            target = saved_model_path(name)
         except (LaudoError, OSError) as e:
             QMessageBox.critical(self, title, str(e))
             return
-        if not files:
-            QMessageBox.information(self, title, "Não há textos nem variáveis para salvar.")
-            return
-        name = self._choose_template(
-            title, "Modelo (pasta dentro da pasta de modelos; digite um nome novo para criar):", True
-        )
-        if name is None:
-            return
-        try:
-            target = model_dir(name)
-            replaced = model_text_names(name)
-        except (LaudoError, OSError) as e:
-            QMessageBox.warning(self, title, str(e))
-            return
-        lines = [f"  • {display_name(f)}" + (" (substitui)" if f in replaced else "") for f in files]
-        answer = QMessageBox.question(
-            self, title, f"Copiar para {target}:\n" + "\n".join(lines),
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        replace = target.exists()
+        text = f"Salvar o modelo em {target}?\n\n" + "\n".join(f"  • {display_name(f)}" for f in files)
+        if DOCUMENTS[0] not in files:
+            text += "\n\nEste laudo não tem template: o modelo ficará sem ele."
+        if replace:
+            text += "\n\nJá existe um modelo com esse nome. Ele será substituído por inteiro, e o atual irá para a lixeira."
+        box = QMessageBox(QMessageBox.Icon.Question, title, text, QMessageBox.StandardButton.Cancel, self)
+        save_btn = box.addButton("Substituir" if replace else "Salvar", QMessageBox.ButtonRole.AcceptRole)
+        box.button(QMessageBox.StandardButton.Cancel).setText("Cancelar")
+        box.setDefaultButton(save_btn)
+        include: QCheckBox | None = None
+        if case_data:
+            include = QCheckBox("Incluir também as fotos, as legendas e os dados (.json) deste laudo", box)
+            box.setCheckBox(include)
+        box.exec()
+        if box.clickedButton() is not save_btn:
             return
         try:
-            save_project_as_model(project, name)
+            save_project_as_model(project, name, case_data=include is not None and include.isChecked(), discard=_to_trash)
         except (LaudoError, OSError) as e:
             QMessageBox.critical(self, title, str(e))
             return
-        QMessageBox.information(self, title, f"Modelo '{name}' atualizado: {len(files)} arquivo(s) em {target}")
+        QMessageBox.information(self, title, f"Modelo salvo em {target}")
 
     # ------------------------------------------------------------ tasks
     def _set_busy(self, busy: bool, message: str) -> None:
@@ -925,6 +1083,7 @@ class MainWindow(QMainWindow):
         for action in self._busy_actions:
             action.setEnabled(not busy)
         self.close_action.setEnabled(not busy and self._project_path is not None)
+        self.pack_action.setEnabled(not busy and self._project_path is not None)
         self.pdf_check.setEnabled(not busy)
         self.pos_edit_check.setEnabled(not busy)
         self.status_label.setText(message)
@@ -996,6 +1155,38 @@ class MainWindow(QMainWindow):
             return
         self._gen(project, self.pdf_check.isChecked(), self.pos_edit_check.isChecked())
 
+    def _approve_scripts(self, project: Path, name: str) -> bool:
+        """Show the code of the scripts before the first one runs in each laudo; while the AI agent is running,
+        which may change them, whenever they changed."""
+        title = "Executar script"
+        try:
+            if not scripts.needs_approval(project):
+                return True
+            by_content = self.ai_panel.is_running()
+            digest = scripts.content_digest(project)  # of what is shown: it may change while the dialog is open
+            box = QMessageBox(
+                QMessageBox.Icon.Warning, title,
+                f"Executar o script {name}?\n\n"
+                "Um script pode fazer qualquer coisa que você possa fazer neste computador. Se não foi você que escreveu "
+                "os deste laudo, confira-os em Mostrar detalhes e só continue se confiar em quem os fez.\n\n"
+                + ("Com o agente de IA aberto, esta pergunta é feita sempre que os scripts mudarem." if by_content
+                   else "Esta pergunta é feita uma vez para cada laudo e vale para todos os scripts dele."),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, self,
+            )
+            box.button(QMessageBox.StandardButton.Yes).setText("Executar")
+            box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            box.setDetailedText(scripts.source_text(project, name))
+            if box.exec() != QMessageBox.StandardButton.Yes:
+                return False
+            if by_content and digest is not None:
+                scripts.approve_content(digest)
+            else:
+                scripts.approve(project)
+            return True
+        except (LaudoError, OSError) as e:
+            QMessageBox.critical(self, title, str(e))
+            return False
+
     def _gen(
         self, project: Path, pdf: bool, pos_edit: bool,
         on_finish: Callable[[bool, str], None] | None = None, quiet: bool = False,
@@ -1015,6 +1206,45 @@ class MainWindow(QMainWindow):
         return self._run_task("Gerar laudo", task, after=lambda text: self._show_generated("Gerar laudo", text, generated[0], quiet),
                               on_finish=on_finish, quiet=quiet)
 
+    def _fill_scripts_menu(self) -> None:
+        """A click on a script runs it."""
+        menu = self.scripts_menu
+        menu.clear()
+        names = self.editor.script_names()
+        for name in names:
+            action = menu.addAction(theme.icon("gen"), name.removesuffix(".py").replace("&", "&&"))
+            action.setToolTip(f"Executar {name}")
+            action.triggered.connect(lambda _checked=False, n=name: self._on_run_script(n))
+        if not names:
+            menu.addAction("Nenhum script neste laudo").setEnabled(False)
+        menu.addSeparator()
+        menu.addActions([self.run_script_action, self.new_script_action])
+
+    def _on_new_script(self) -> None:
+        if self._project() is not None:
+            self.editor.new_script()
+
+    def _on_run_current_script(self) -> None:
+        name = self.editor.current_text()
+        if name in self.editor.script_names():
+            self._on_run_script(name)
+        elif self._project() is not None:
+            QMessageBox.information(self, "Executar script", "Abra um script na lista à esquerda ou escolha um no menu Scripts.")
+
+    def _on_run_script(self, name: str) -> None:
+        project = self._project()
+        if project is None or self._busy or (self.editor.is_dirty() and not self._save()):
+            return
+        if self._approve_scripts(project, name):
+            self._run_script(project, name, after=lambda text: TextDialog(name, text, self).show() if text else None)
+
+    def _run_script(
+        self, project: Path, name: str, after: Callable[[str], None] | None = None,
+        on_finish: Callable[[bool, str], None] | None = None, quiet: bool = False,
+    ) -> bool:
+        return self._run_task(f"Executar {name}", lambda: scripts.run_script(project, name),
+                              after=after, on_finish=on_finish, quiet=quiet)
+
     def _on_compile(self) -> None:
         project = self._project()
         if project is None:
@@ -1024,7 +1254,7 @@ class MainWindow(QMainWindow):
         except LaudoError as e:
             self._on_error("Substituir referências", str(e), traceback.format_exc())
             return
-        dialog = CompileDialog(source, project.parent, self.pdf_check.isChecked(), self)
+        dialog = CompileDialog(source, project_dir(project), self.pdf_check.isChecked(), self)
         if dialog.exec() != QDialog.DialogCode.Accepted or dialog.source is None or dialog.output is None:
             return
         self._compile(dialog.source, dialog.output)
@@ -1141,7 +1371,7 @@ class MainWindow(QMainWindow):
         self.editor.reload_from_disk()  # start watching the copy open in Word
         if path.parent == LauFile(project).documents_dir:
             self.status_label.setText(f"Template aberto. Ao salvá-lo, as alterações vão para o {project.name}.")
-        elif path.parent == project.parent:
+        elif path.parent == LauFile(project).data_dir:
             self.status_label.setText(f"Template aberto: {path}")
         else:
             self.status_label.setText(
@@ -1219,7 +1449,10 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, title, f"Não foi possível abrir:\n{path}")
             return
         self.editor.reload_from_disk()  # start watching the copy open in Word
-        self.status_label.setText(f"Tabelas abertas. Ao salvá-las, as alterações vão para o {project.name}.")
+        if path.parent == LauFile(project).data_dir:
+            self.status_label.setText(f"Tabelas abertas: {path}")
+        else:
+            self.status_label.setText(f"Tabelas abertas. Ao salvá-las, as alterações vão para o {project.name}.")
 
     def _create_tables_file(self, project: Path) -> Path | None:
         """Ask, then create tabelas.docx with the styles of the laudo's template."""
@@ -1266,6 +1499,7 @@ class MainWindow(QMainWindow):
         if project is None or (self.editor.is_dirty() and not self._save()):
             return
         try:
+            scripts.freeze_approval(project)  # what the agent writes has to be approved
             self.ai_panel.start(project, api_url=self.agent_api.base_url)
         except LaudoError as e:
             QMessageBox.warning(self, "Agente de IA", str(e))
@@ -1315,7 +1549,7 @@ class MainWindow(QMainWindow):
             )
             if answer == QMessageBox.StandardButton.Yes:
                 self._undo_ai(project)
-        elif result.changed or result.changed_captions:
+        elif result.any_change:
             self._notify(title, result.summary())
         elif not quiet_if_unchanged:
             QMessageBox.information(self, title, result.summary())
@@ -1332,7 +1566,7 @@ class MainWindow(QMainWindow):
         modified = [display_name(n) for n in self.editor.modified_files()]
         if self._image_editor is not None:
             modified += [f"legenda: {n}" for n in self._image_editor.modified_names()]
-        text = "Voltar os textos e as legendas ao que eram no início da última sessão de IA?"
+        text = "Voltar os textos, as legendas e os scripts ao que eram no início da última sessão de IA?"
         if modified:
             text += "\n\nAs alterações não salvas serão perdidas:\n" + "\n".join(f"  • {n}" for n in modified)
         if QMessageBox.question(self, "Desfazer edição da IA", text) == QMessageBox.StandardButton.Yes:
@@ -1360,6 +1594,10 @@ class MainWindow(QMainWindow):
         api.add("captions", "GET", self._api_captions)
         api.add("captions", "POST", self._api_caption)
         api.add("caption", "POST", self._api_caption)
+        api.add("scripts", "GET", self._api_scripts)
+        api.add("script", "POST", self._api_script)
+        api.add("script_delete", "POST", self._api_script_delete)
+        api.add("run", "POST", self._api_run)
         api.add("message", "POST", self._api_message)
         api.add("save", "POST", self._api_save)
         api.add("gen", "POST", self._api_gen)
@@ -1371,9 +1609,9 @@ class MainWindow(QMainWindow):
         project = self._project_path
         if project is None:
             raise LaudoError("Nenhum laudo aberto. Use Arquivo → Abrir laudo… ou Novo laudo….")
-        if not project.is_file():
-            raise LaudoError(f"Arquivo não encontrado: {project}")
-        os.chdir(project.parent)
+        if not project_exists(project):
+            raise LaudoError(f"Laudo não encontrado: {project}")
+        os.chdir(project_dir(project))
         return project
 
     def _api_status(self, _params: dict[str, str], reply: Reply) -> None:
@@ -1381,9 +1619,10 @@ class MainWindow(QMainWindow):
         modified_captions = self._image_editor.modified_names() if self._image_editor is not None else []
         reply({
             "ok": True,
-            "folder": str(self._project_path.parent) if self._project_path is not None else None,
+            "folder": str(project_dir(self._project_path)) if self._project_path is not None else None,
             "laudo": self._project_path.name if self._project_path is not None else None,
             "texts": self.editor.text_names(),
+            "scripts": self.editor.script_names(),
             "current": current,
             "modified": self.editor.modified_files(),
             "modified_captions": modified_captions,
@@ -1413,6 +1652,7 @@ class MainWindow(QMainWindow):
         from .. import captions
 
         project = self._api_project()
+        folder = project_dir(project)
         items: list[JsonDict] = [
             {
                 "name": p.name,
@@ -1420,7 +1660,7 @@ class MainWindow(QMainWindow):
                 "label": p.label,
                 "caption": p.caption,
                 # photos inside the .lau file are in a temporary folder
-                "file": (p.path.relative_to(project.parent) if p.path.is_relative_to(project.parent) else p.path).as_posix(),
+                "file": (p.path.relative_to(folder) if p.path.is_relative_to(folder) else p.path).as_posix(),
             }
             for p in captions.list_photos(project, params.get("group"))
         ]
@@ -1444,6 +1684,60 @@ class MainWindow(QMainWindow):
             "ok": True,
             "updated": [{"name": p.name, "label": p.label, "caption": p.caption} for p in updated],
         })
+
+    def _api_scripts(self, _params: dict[str, str], reply: Reply) -> None:
+        project = self._api_project()
+        items: list[JsonDict] = [
+            {"name": name, "content": decode(data, errors="replace")} for name, data in LauFile(project).read_scripts().items()
+        ]
+        reply({"ok": True, "approved": not scripts.needs_approval(project), "scripts": items})
+
+    @staticmethod
+    def _script_param(params: dict[str, str]) -> str:
+        name = params.get("name", "").strip()
+        if not name:
+            raise LaudoError("Informe name (ex.: importar_planilha.py).")
+        return name
+
+    def _api_script(self, params: dict[str, str], reply: Reply) -> None:
+        project = self._api_project()
+        name = self._script_param(params)
+        if "content" not in params:
+            raise LaudoError("Informe content (o código inteiro do script).")
+        content = params["content"].replace("\r\n", "\n")
+        scripts.freeze_approval(project)
+        self.editor.write_script(name, content if content.endswith("\n") or not content else content + "\n")
+        self.status_label.setText(f"Script gravado pelo agente de IA: {name}")
+        reply({"ok": True, "name": name, "approved": not scripts.needs_approval(project)})
+
+    def _api_script_delete(self, params: dict[str, str], reply: Reply) -> None:
+        project = self._api_project()
+        name = self._script_param(params)
+        scripts.freeze_approval(project)
+        self.editor.remove_script(name)
+        self.status_label.setText(f"Script excluído pelo agente de IA: {name}")
+        reply({"ok": True, "name": name})
+
+    def _api_run(self, params: dict[str, str], reply: Reply) -> None:
+        project = self._api_project()
+        name = self._script_param(params)
+        if self._busy or self._asking:
+            self._api_busy(reply)
+            return
+        self.editor.save_all()
+        available = list(LauFile(project).read_scripts())
+        if name not in available:
+            raise LaudoError(f"Script não encontrado: {name}. Disponíveis: {', '.join(available) or 'nenhum'}.")
+        self._asking = True
+        try:
+            self.activateWindow()
+            approved = self._approve_scripts(project, name)
+        finally:
+            self._asking = False
+        if not approved:
+            raise LaudoError(f"O perito não autorizou a execução do script {name}.")
+        if not self._run_script(project, name, on_finish=self._api_task_reply(reply), quiet=True):
+            self._api_busy(reply)
 
     def _api_message(self, params: dict[str, str], reply: Reply) -> None:
         text = params.get("text", "").strip()
@@ -1512,6 +1806,7 @@ class MainWindow(QMainWindow):
             "ok": True,
             "changed": result.changed,
             "changed_captions": result.changed_captions,
+            "changed_scripts": result.changed_scripts,
             "problems": result.problems,
             "summary": result.summary(),
         })
@@ -1540,8 +1835,17 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+def _is_default_folder(path: Path) -> bool:
+    """Whether ``path``, the current folder, is where programs opened from the applications menu start, and not a
+    folder that the user chose."""
+    path = path.resolve()
+    defaults = [Path.home(), Path(sys.argv[0]).parent, Path(sys.executable).parent, Path(path.anchor)]
+    system = os.environ.get("SystemRoot")  # Windows
+    return path in [p.resolve() for p in defaults] or (system is not None and path.is_relative_to(system))
+
+
 def run_main(path: Path | None = None) -> None:
-    """Open the main window on a ``.lau`` file, or the one of a folder (default: current folder)."""
+    """Open the main window on the folder of a laudo or on a ``.lau`` file (default: current folder)."""
     app = theme.create_app()
     set_app_icon(app)
     install_qt_translations(app)

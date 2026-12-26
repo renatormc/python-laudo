@@ -265,24 +265,14 @@ def test_image_editor(lau: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(QMessageBox, "information", lambda *a: messages.append(a[2]))
     editor = image_editor.ImageEditor(lau)
     editor.show()
-    assert "pasta" in editor.place_btn.text()
     next(c for c in editor.cards if c.name == "sala").caption_edit.setText("não salva")
-    monkeypatch.setattr(QMessageBox, "exec", lambda _self: QMessageBox.StandardButton.Cancel)
-    editor._on_place(True)
-    assert "pasta" in editor.place_btn.text() and editor._folder_action.isChecked()
-    monkeypatch.setattr(QMessageBox, "exec", lambda _self: QMessageBox.StandardButton.Ok)
-    editor._on_place(True)
-    assert editor._inside_action.isChecked() and not editor._folder_action.isChecked()
-    assert "dentro" in editor.place_btn.text() and editor.modified_names() == ["sala"]
-    assert not trashed and not (lau.parent / "fotos").exists()
     editor.add_files([_picture(tmp_path / "nova.png", "white")])
     for card in editor.cards:
         card.checkbox.setChecked(card.name == "porta")
     editor._on_delete()
     assert sorted(c.name for c in editor.cards) == ["nova", "quarto", "sala"] and editor.modified_names() == ["sala"]
     assert trashed == ["porta.png"]
-    editor._on_place(False)
-    assert not photos.photos_inside(lau) and not messages
+    assert not messages
     assert editor.save_changes() == ["sala"] and db.get_caption("sala", lau) == "não salva"
     editor.close()
 
@@ -319,30 +309,3 @@ def test_empty_laudo_can_use_the_folder(tmp_path: Path) -> None:
     store.create()
     assert photos.export_photos(store.path) is None
     assert not photos.photos_inside(store.path) and (tmp_path / "fotos").is_dir()
-
-
-def test_gui_new_laudo_keeps_folder_when_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QMessageBox
-
-    from laudo.gui.main_window import MainWindow
-
-    app = QApplication.instance() or QApplication([])
-    assert app is not None
-    asked: list[str] = []
-    monkeypatch.setattr(QMessageBox, "question", lambda *a: asked.append(a[2]) or QMessageBox.StandardButton.No)
-    window = MainWindow()
-    try:
-        store = LauFile(tmp_path / "caso.lau")
-        store.create()
-        window._offer_photos(store.path)
-        assert asked == []  # nothing to move
-        _picture(tmp_path / "fotos" / "sala.png", "red")
-        window._offer_photos(store.path)
-        assert len(asked) == 1 and not photos.photos_inside(store.path)
-        LauFile(tmp_path / "outro.lau").create()
-        window._offer_photos(store.path)
-        assert "outro.lau" in asked[-1] and (tmp_path / "fotos" / "sala.png").is_file()
-    finally:
-        window.agent_api.stop()
-        window.close()

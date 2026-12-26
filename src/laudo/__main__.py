@@ -1,4 +1,4 @@
-"""``laudo [file.lau]``: open the window."""
+"""``laudo [file.lau | folder]``: open the window."""
 
 import sys
 from pathlib import Path

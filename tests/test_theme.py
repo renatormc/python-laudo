@@ -32,7 +32,7 @@ def test_look_of_the_system_is_kept(qapp, tmp_path: Path) -> None:
     from laudo.gui.main_window import MainWindow
     from laudo.lau_file import LauFile
 
-    lau = LauFile(tmp_path / "caso.lau")
+    lau = LauFile.create_folder(tmp_path / "caso")
     lau.update({"a.md": "# Título\n"})
     before, style = QPalette(qapp.palette()), qapp.style().objectName()
     qapp.setPalette(_palette(dark=False))

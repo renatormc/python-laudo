@@ -1,4 +1,5 @@
 import os
+import shutil
 import sys
 import json
 import zipfile
@@ -9,18 +10,18 @@ import pytest
 from PIL import Image
 
 from laudo.config import Config, save_config
-from laudo.lau_file import LauFile, ProjectFileError, context_folder
+from laudo.lau_file import LauFile, ProjectFileError, context_folder, dump_captions
 from laudo.variables import Variable
 from laudo.project_files import (
-    copy_model_to_project,
-    existing_model_files,
+    create_from_model,
+    list_models,
     list_templates,
     markdown_name_error,
-    model_files,
-    model_text_names,
     read_variables,
     read_template_name,
+    has_case_data,
     save_project_as_model,
+    saved_model_names,
     text_variable,
     variable_name_error,
     write_variables,
@@ -96,57 +97,100 @@ def test_models_need_templates_folder():
         list_templates()
 
 
-def test_copy_model_to_project(tmp_path: Path):
-    _setup_models(tmp_path)
-    assert list_templates() == ["local", "vazio"]
-    assert model_files("local") == ["laudo.md", "variaveis.json"]
+def test_create_from_model(tmp_path: Path):
+    templates = _setup_models(tmp_path)
+    assert list_templates() == list_models() == ["local", "vazio"]
+    (templates / "local" / "dados.json").write_text("[]", encoding="utf-8")
+    (templates / "local" / "tarefa.py").write_text("1", encoding="utf-8")
+    (templates / "local" / "leia.txt").write_text("do modelo", encoding="utf-8")
 
     project = tmp_path / "caso"
-    project.mkdir()
+    assert create_from_model("local", project) == ["dados.json", "laudo.md", "leia.txt", "tarefa.py", "variaveis.json"]
     store = LauFile(project)
-    store.update({"laudo.md": "meu texto"})
-    (tmp_path / "modelos" / "local" / "dados.json").write_text("[]", encoding="utf-8")
-    assert existing_model_files("local", project) == ["laudo.md"]
-    assert copy_model_to_project("local", project, overwrite=False) == ["dados.json", "variaveis.json"]
-    assert store.read_text("laudo.md") == "meu texto"
-    assert read_template_name(project) == "local"
-    assert store.read_text("dados.json") == "[]"
+    assert store.read_text("laudo.md") == "texto do modelo" and list(store.read_scripts()) == ["tarefa.py"]
+    assert read_template_name(project) == "local" and store.loose_document("template.docx") is None
 
-    copy_model_to_project("local", project)
-    assert store.read_text("laudo.md") == "texto do modelo"
-    assert not (project / "template.docx").exists() and not (project / "laudo.md").exists()
+    with pytest.raises(ProjectFileError, match="já tem um laudo"):
+        create_from_model("local", project)
+    with pytest.raises(ProjectFileError, match="não encontrado"):
+        create_from_model("inexistente", tmp_path / "outro")
+    assert not (tmp_path / "outro").exists()
+
+    ready = tmp_path / "pronta"  # what is in the folder is kept
+    (ready / "fotos").mkdir(parents=True)
+    (ready / "leia.txt").write_text("meu", encoding="utf-8")
+    assert "leia.txt" not in create_from_model("local", ready)
+    assert (ready / "leia.txt").read_text(encoding="utf-8") == "meu"
+
+
+def test_create_from_a_laudo(tmp_path: Path):
+    """A laudo in the templates folder, packed or not, is a model, with its photos, but without the generated documents."""
+    from laudo import convert
+
+    templates = _setup_models(tmp_path)
+    source = LauFile.create_folder(templates / "pronto")
+    captions = dump_captions({"sala": {"caption": "Sala"}})
+    source.update({"laudo/legendas.json": captions, "a.md": "A", "tarefa.py": "1", "template.docx": b"T", "tabelas.docx": b"B", "variaveis.json": '{"x": {"valor": "1"}}'})
+    (source.folder / "fotos").mkdir()
+    Image.new("RGB", (10, 10)).save(source.folder / "fotos" / "sala.png")
+    (source.folder / "laudo.docx").write_bytes(b"gerado")
+    lau = templates / "exemplo.lau"
+    convert.pack(source.folder, lau)
+    before = lau.read_bytes()
+    assert list_models() == ["exemplo.lau", "local", "pronto", "vazio"] and "exemplo.lau" not in list_templates()
+
+    for name in ("exemplo.lau", "pronto"):
+        project = tmp_path / f"caso {name}"[:9]
+        assert create_from_model(name, project) == [
+            "a.md", "fotos", "tabelas.docx", "tarefa.py", "template.docx", "variaveis.json"]
+        assert (project / ".laudo/template.docx").read_bytes() == b"T"
+        assert sorted(p.name for p in project.iterdir()) == [".laudo", "fotos"] and read_template_name(project) is None
+        assert (project / "fotos/sala.png").is_file() and LauFile(project).read_internal("laudo/legendas.json") == captions
+
+    ready = tmp_path / "pronta"  # the photos of the case are not mixed with those of the model
+    (ready / "fotos").mkdir(parents=True)
+    assert "fotos" not in create_from_model("exemplo.lau", ready) and not list((ready / "fotos").iterdir())
+    assert lau.read_bytes() == before and not (templates / ".laudo").exists()
 
 
 def test_save_project_as_model(tmp_path: Path):
+    """Always a .lau that works alone; what is of the case only goes if asked."""
     templates = _setup_models(tmp_path)
     project = tmp_path / "caso"
-    project.mkdir()
-    LauFile(project).update({"novo.md": "novo", "context.txt": "b = 2\n"})
-    (project / "dados.json").write_text("{}", encoding="utf-8")
+    create_from_model("local", project)  # its template is the shared one
+    LauFile(project).update({"dados.json": "[1]", "tarefa.py": "1", "laudo/legendas.json": dump_captions({"sala": {"caption": "S"}})})
+    assert has_case_data(project)
+    (project / "fotos").mkdir()
+    Image.new("RGB", (10, 10)).save(project / "fotos" / "sala.png")
+    (project / "laudo.docx").write_bytes(b"gerado")
 
-    assert save_project_as_model(project, "outro") == ["novo.md", "variaveis.json"]
-    assert LauFile(templates / "outro").read_text("novo.md") == "novo"
-    assert not (templates / "outro" / "dados.json").exists()
-    assert model_files("outro") == ["novo.md", "variaveis.json"]
-    assert model_text_names("outro") == ["novo.md", "variaveis.json"]
-    assert model_text_names("inexistente") == []
+    assert save_project_as_model(project, "outro") == templates / "outro.lau"
+    model = LauFile(templates / "outro.lau")
+    assert model.names() == ["laudo.md", "variaveis.json"] and list(model.read_scripts()) == ["tarefa.py"]
+    assert not list(model.photos_dir().rglob("*.png")) and b"sala" not in (model.read_internal("laudo/legendas.json") or b"")
+    assert "template.docx" in create_from_model("outro.lau", tmp_path / "novo")
+    assert (tmp_path / "novo/.laudo/template.docx").read_bytes() == b"docx"
 
-    # a shared model that still has loose files stays that way
+    # replaced as a whole; the old one is only taken away when the new one is ready
+    LauFile(project).update({"laudo.md": None, "b.md": "B"})
+    before, discarded = model.path.read_bytes(), []
+    with pytest.raises(ProjectFileError, match="lixeira"):
+        save_project_as_model(project, "outro.lau", discard=lambda _p: False)
+    assert model.path.read_bytes() == before
+    save_project_as_model(project, "outro.lau", case_data=True, discard=lambda p: not discarded.append(p))
+    assert discarded == [templates / "outro.lau"]
+    assert LauFile(templates / "outro.lau").names() == ["b.md", "dados.json", "variaveis.json"]
+    assert "fotos" in create_from_model("outro.lau", tmp_path / "com fotos")
+    assert (tmp_path / "com fotos/fotos/sala.png").is_file()
+
+    # a model in a subfolder is not changed
     save_project_as_model(project, "local")
-    assert (templates / "local" / "novo.md").read_text(encoding="utf-8") == "novo"
-    assert (templates / "local" / "laudo.md").is_file()
-    assert not (templates / "local" / "context.zip").exists()
-
-    with pytest.raises(ProjectFileError, match="inválido"):
-        save_project_as_model(project, "../fora")
-
-
-def test_copy_model_files(tmp_path: Path):
-    _setup_models(tmp_path)
-    project = tmp_path / "caso.lau"
-    LauFile(project).create()
-    copy_model_to_project("local", project)
-    assert LauFile(project).read_text("laudo.md") == "texto do modelo"
+    assert (templates / "local/laudo.md").is_file() and not (templates / "local/b.md").exists()
+    assert saved_model_names() == ["local", "outro", "vazio"]
+    assert sorted(p.name for p in templates.iterdir()) == ["local", "local.lau", "outro.lau", "vazio"]
+    for name in ("../fora", "", ".lau", "a/b"):
+        with pytest.raises(ProjectFileError, match="inválido"):
+            save_project_as_model(project, name)
 
 
 @pytest.fixture
@@ -266,108 +310,100 @@ def test_project_editor_new_rename_delete(tmp_path: Path, qapp, monkeypatch: pyt
     assert trashed == [("c d.md", b"")]
 
 
-def test_window_documents_open_from_the_zip(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch):
+def test_window_opens_the_documents_of_the_folder(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch):
     from docx import Document
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import QMessageBox
 
     from laudo.gui.main_window import MainWindow
 
-    Document().save(str(tmp_path / "template.docx"))
-    lau = LauFile(tmp_path / "caso.lau")
-    lau.create()
+    folder = tmp_path / "caso"
+    folder.mkdir()
+    Document().save(str(folder / "template.docx"))
+    LauFile.create_folder(folder)
     opened: list[Path] = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())) or True)
     monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes)
-    window = MainWindow(lau.path)
+    window = MainWindow(folder)
     try:
-        window._on_edit_tables()  # does not exist yet: created inside context.zip
+        window._on_edit_tables()  # does not exist yet: created
         window._on_edit_template()
-        assert [p.name for p in opened] == ["tabelas.docx", "template.docx"]
-        assert all(p.parent == lau.documents_dir for p in opened)
-        assert not (tmp_path / "tabelas.docx").exists() and not (tmp_path / "template.docx").exists()
-
-        # what is saved in Word reaches the zip through the watcher
-        doc = Document(str(opened[1]))
-        doc.add_paragraph("editado no Word")
-        doc.save(str(opened[1]))
-        expected = opened[1].read_bytes()
-
-        def in_zip() -> bytes:
-            import zipfile
-
-            with zipfile.ZipFile(lau.path) as zf:
-                return zf.read("template.docx")
-
-        _wait(qapp, lambda: in_zip() == expected)
+        assert opened == [folder / ".laudo/tabelas.docx", folder / ".laudo/template.docx"] and all(p.is_file() for p in opened)
+        assert not (folder / "template.docx").exists()
     finally:
         window.agent_api.stop()
         window.close()
 
 
-def test_window_opens_lau_files(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch):
+def test_window_opens_laudos(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch):
     from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
-    from laudo.gui.main_window import MainWindow
+    from laudo.gui import main_window
 
     yes, asked, errors = QMessageBox.StandardButton.Yes, [], []
     monkeypatch.setattr(QMessageBox, "question", lambda *a: asked.append(a[2]) or yes)
     monkeypatch.setattr(QMessageBox, "critical", lambda *a: errors.append(a[2]))
     monkeypatch.setattr(QMessageBox, "information", lambda *a: errors.append(a[2]))
+    monkeypatch.setattr(main_window, "_to_trash", main_window._delete)
     empty = tmp_path / "vazia"
     empty.mkdir()
     (empty / "LEIAME.md").write_text("nada a ver", encoding="utf-8")
     monkeypatch.chdir(empty)
-    window = MainWindow()  # started from the applications menu: opens nothing, asks nothing
+    monkeypatch.setenv("HOME", str(empty))
+    monkeypatch.setenv("USERPROFILE", str(empty))
+    window = main_window.MainWindow()  # started from the applications menu: opens nothing, asks nothing
     try:
         assert window._project_path is None and asked == [] and not window.editor.isEnabled()
         window._on_gen()
         assert "Nenhum laudo aberto" in errors.pop()
 
-        # new file, next to its photos
+        # new laudo, in a folder that already has photos
         case = tmp_path / "caso"
         (case / "fotos").mkdir(parents=True)
         Image.new("RGB", (10, 10)).save(case / "fotos" / "sala.png")
-        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(case / "a"), ""))
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(case), ""))
         window._on_new_lau()
-        assert window._project_path == case / "a.lau" and window.editor.isEnabled()
+        assert window._project_path == case and window.editor.isEnabled() and asked == []
         assert [p.refname for p in window.editor.text_page.editor.sources.pics()] == ["sala"]
-        assert "a.lau" in window.windowTitle()
-        assert "Movê-las" in asked[-1] and LauFile(case / "a.lau").has_photos_inside()
-        assert not (case / "fotos").exists()
+        assert "caso" in window.windowTitle()
         window._on_new_lau()  # never overwrites
-        assert "Já existe" in errors.pop()
+        assert "já tem um laudo" in errors.pop()
 
-        # several files in the folder: asks which one
-        LauFile(case / "b.lau").create()
-        LauFile(case / "b.lau").update({"b.md": "B", "dados.json": "{}"})
+        # several .lau files in the folder: asks which one, and unpacks it
+        stored = tmp_path / "guardados"
+        stored.mkdir()
+        LauFile(stored / "a.lau").create()
+        LauFile(stored / "b.lau").create()
+        LauFile(stored / "b.lau").update({"b.md": "B", "dados.json": "{}"})
         monkeypatch.setattr(QInputDialog, "getItem", lambda *_a: ("b.lau", True))
-        window._open_path(case)
-        assert window.editor.text_names() == ["b.md", "dados.json"]
+        window._open_path(stored)
+        assert "descompactado" in asked[-1] and window._project_path == stored / "b"
+        assert window.editor.text_names() == ["b.md", "dados.json"] and not (stored / "b.lau").exists()
 
-        # moved while open: saving must not create another, incomplete, file
+        # moved while open: saving must not create another, incomplete, laudo
         window.editor.text_page.editor.setPlainText("mudou")
         window.editor._entries[0].document.setModified(True)
-        (case / "b.lau").rename(tmp_path / "b.lau")
+        (stored / "b").rename(tmp_path / "b")
         with pytest.raises(ProjectFileError, match="não existe mais"):
             window.editor.save_all()
-        assert window.editor.is_dirty() and not (case / "b.lau").exists()
+        assert window.editor.is_dirty() and not (stored / "b").exists()
 
-        # older project: converted after asking
+        # older project: converted in the same folder after asking
         old = tmp_path / "antigo"
-        old.mkdir()
-        (old / "laudo.md").write_text("texto", encoding="utf-8")
+        (old / "context").mkdir(parents=True)
+        (old / "context" / "laudo.md").write_text("texto", encoding="utf-8")
+        (old / "context" / "context.txt").write_text("a = 1", encoding="utf-8")
         (old / "fotos").mkdir()
         Image.new("RGB", (10, 10)).save(old / "fotos" / "sala.png")
         window._open_path(old)
-        assert "formato antigo" in asked[-2] and "Movê-las" in asked[-1]
-        assert LauFile(old / "antigo.lau").has_photos_inside() and not (old / "fotos").exists()
-        assert window._project_path == old / "antigo.lau" and window.editor.text_names() == ["laudo.md"]
-        assert not (old / "laudo.md").exists()
+        assert "versão anterior" in asked[-1] and not errors
+        assert window._project_path == old and window.editor.text_names() == ["laudo.md"]
+        assert (old / ".laudo/laudo.md").is_file() and (old / "fotos" / "sala.png").is_file()
+        assert (old / ".laudo/interno/antigo/context.txt").is_file() and not list(old.glob("*.lau"))
 
         (tmp_path / "ruim.lau").write_bytes(b"x")
         window._open_path(tmp_path / "ruim.lau")
-        assert "ruim.lau" in errors.pop() and window._project_path is None
+        assert "ruim.lau" in errors.pop() and window._project_path == old and not (tmp_path / "ruim").exists()
     finally:
         window.agent_api.stop()
         window.close()
@@ -428,34 +464,26 @@ def test_variables_form_modes(qapp):
     assert form.edit_btn.isChecked() and row.name_edit.isVisibleTo(form)
 
 
-def test_window_leaves_only_the_lau_file(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch):
+def test_unpack_takes_the_sessions_of_earlier_versions(tmp_path: Path) -> None:
+    """They edited the .lau, with copies in .laudo/ next to it."""
     from docx import Document
-    from PySide6.QtCore import QUrl
-    from PySide6.QtGui import QDesktopServices
 
-    from laudo.gui.main_window import MainWindow
+    from laudo import convert
 
     lau = LauFile(tmp_path / "caso.lau")
-    docx = tmp_path / "x.docx"
-    Document().save(str(docx))
-    lau.update({"a.md": "x", "template.docx": docx.read_bytes()})
-    docx.unlink()
+    Document().save(str(tmp_path / "x.docx"))
+    lau.update({"a.md": "x", "template.docx": (tmp_path / "x.docx").read_bytes()})
+    copy = lau.editable_document("template.docx")
+    assert copy is not None and ".laudo" in copy.parts
+    document = Document(str(copy))
+    document.add_paragraph("editado")
+    document.save(str(copy))
     old = tmp_path / ".laudo" / "contexto-antigo" / "context.txt"
     old.parent.mkdir(parents=True)
     old.write_text("a = 1", encoding="utf-8")
-    opened: list[Path] = []
-    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(Path(QUrl.toLocalFile(url))) or True)
-    window = MainWindow(lau.path)
-    assert [p.name for p in tmp_path.iterdir()] == ["caso.lau"]
-    window._on_edit_template()
-    assert opened == [lau.documents_dir / "template.docx"] and opened[0].is_file()
-    document = Document(str(opened[0]))
-    document.add_paragraph("editado")
-    document.save(str(opened[0]))
-    window.close()  # takes the last changes
-    assert [p.name for p in tmp_path.iterdir()] == ["caso.lau"]
-    current = lau.document_path("template.docx")
-    assert current is not None and Document(str(current)).paragraphs[-1].text == "editado"
+    convert.unpack(lau.path, tmp_path / "caso")
+    assert Document(str(tmp_path / "caso" / ".laudo/template.docx")).paragraphs[-1].text == "editado"
+    assert not (tmp_path / ".laudo").exists() and (tmp_path / "caso/.laudo/interno/antigo/context.txt").is_file()
 
 
 def test_gui_import_template(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -465,7 +493,7 @@ def test_gui_import_template(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPat
     from laudo.gui.main_window import MainWindow
 
     source = tmp_path / "Meu modelo.docx"
-    store = LauFile(tmp_path / "caso.lau")
+    store = LauFile.create_folder(tmp_path / "caso")
     store.update({"a.md": "x"})
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(source), ""))
     answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
@@ -491,9 +519,9 @@ def test_gui_open_recent(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) 
     from laudo.gui.main_window import MainWindow
     from laudo.recent import MAX_RECENT, add_recent, recent_files
 
-    a, b = tmp_path / "a & b.lau", tmp_path / "b.lau"
-    LauFile(a).create()
-    LauFile(b).create()
+    a, b = tmp_path / "a & b", tmp_path / "b"
+    LauFile.create_folder(a)
+    LauFile.create_folder(b)
     asked: list[str] = []
     monkeypatch.setattr(QMessageBox, "question", lambda *x: asked.append(x[2]) or QMessageBox.StandardButton.Yes)
     window = MainWindow(a)
@@ -506,11 +534,11 @@ def test_gui_open_recent(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) 
         assert labels() == ["Nenhum laudo recente"]  # the open one is not offered
         window._open_path(b)
         assert recent_files() == [b, a]
-        assert labels() == [f"a && b.lau  —  {tmp_path}", "Limpar lista"]
+        assert labels() == [f"a && b  —  {tmp_path}", "Limpar lista"]
         window.recent_menu.actions()[0].trigger()
         assert window._project_path == a and recent_files() == [a, b]
 
-        b.unlink()
+        shutil.rmtree(b)
         window._open_recent(b)
         assert "não foi encontrado" in asked[-1]
         assert window._project_path == a and recent_files() == [a]
@@ -532,15 +560,17 @@ def test_gui_close_laudo_and_welcome_recent(tmp_path: Path, qapp, monkeypatch: p
     from laudo.gui.main_window import MainWindow
     from laudo.recent import recent_files
 
-    a, b = tmp_path / "a.lau", tmp_path / "b.lau"
-    LauFile(a).create()
+    a, b = tmp_path / "a", tmp_path / "b"
+    LauFile.create_folder(a)
     LauFile(a).update({"intro.md": "um"})
-    LauFile(b).create()
+    LauFile.create_folder(b)
     answer = QMessageBox.StandardButton.Cancel
     monkeypatch.setattr(QMessageBox, "question", lambda *_x: answer)
     empty = tmp_path / "vazia"
     empty.mkdir()
     monkeypatch.chdir(empty)
+    monkeypatch.setenv("HOME", str(empty))
+    monkeypatch.setenv("USERPROFILE", str(empty))
     window = MainWindow()
 
     def names() -> list[str]:
@@ -568,7 +598,7 @@ def test_gui_close_laudo_and_welcome_recent(tmp_path: Path, qapp, monkeypatch: p
         assert window._project_path == b
         window.close_action.trigger()
 
-        a.unlink()
+        shutil.rmtree(a)
         answer = QMessageBox.StandardButton.Yes
         window.recent_list.itemClicked.emit(window.recent_list.item(1))
         qapp.processEvents()
@@ -587,11 +617,11 @@ def test_gui_close_laudo_asks_about_captions(tmp_path: Path, qapp, monkeypatch: 
 
     from laudo.gui.main_window import MainWindow
 
-    LauFile(tmp_path / "a.lau").create()
+    LauFile.create_folder(tmp_path / "a")
     answer = QMessageBox.StandardButton.Cancel
     monkeypatch.setattr(QMessageBox, "question", lambda *_x: answer)
     calls: list[str] = []
-    window = MainWindow(tmp_path / "a.lau")
+    window = MainWindow(tmp_path / "a")
     window._image_editor = SimpleNamespace(  # type: ignore[assignment]
         modified_names=lambda: ["sala"], save_changes=lambda: calls.append("save"), close=lambda: calls.append("close"),
     )
@@ -640,8 +670,7 @@ def test_gui_edit_template_offers_to_add_a_missing_one(tmp_path: Path, qapp, mon
     )
 
     def run(name: str, button: str, file: str = "") -> LauFile:
-        store = LauFile(tmp_path / name)
-        store.create()
+        store = LauFile.create_folder(tmp_path / name)
         click[0], picked[0] = button, file
         window = MainWindow(store.path)
         try:
@@ -652,43 +681,137 @@ def test_gui_edit_template_offers_to_add_a_missing_one(tmp_path: Path, qapp, mon
         return store
 
     for button in ("", "Importar…"):  # cancelled in the message, then in the file dialog
-        store = run(f"cancelado{len(button)}.lau", button)
+        store = run(f"cancelado{len(button)}", button)
         assert opened == [] and store.document_path("template.docx") is None
 
-    store = run("branco.lau", "Criar em branco")
+    store = run("branco", "Criar em branco")
     path = store.document_path("template.docx")
     assert path is not None and [p.text for p in Document(str(path)).paragraphs] == []
-    assert opened.pop() == store.documents_dir / "template.docx"
+    assert opened.pop() == store.folder / ".laudo/template.docx"
 
-    store = run("importado.lau", "Importar…", str(source))
+    store = run("importado", "Importar…", str(source))
     path = store.document_path("template.docx")
     assert path is not None and Document(str(path)).paragraphs[0].text == "importado"
-    assert opened.pop() == store.documents_dir / "template.docx"
+    assert opened.pop() == store.folder / ".laudo/template.docx"
+
+
+def test_gui_offers_a_laudo_inside_the_current_folder(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+
+    _setup_models(tmp_path)
+    folder = tmp_path / "casos"
+    folder.mkdir()
+    (folder / "notas.md").write_text("x", encoding="utf-8")
+    monkeypatch.chdir(folder)
+    asked: list[str] = []
+    told: list[str] = []
+    choice, names = "", ["laudo"]
+
+    def click(box: QMessageBox) -> int:
+        asked.append(box.text())
+        button = next((b for b in box.buttons() if b.text() == choice), box.button(QMessageBox.StandardButton.Cancel))
+        button.click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", click)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a: told.append(a[2]))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_a: ("local", True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_a, text="": (names.pop(0), True) if names else ("", False))
+
+    def start(path: Path | None = None) -> tuple[Path | None, list[str]]:
+        monkeypatch.chdir(folder)
+        window = MainWindow(path)
+        try:
+            return window._project_path, window.editor.text_names() if window._project_path else []
+        finally:
+            window.agent_api.stop()
+            window.close()
+
+    assert start() == (None, []) and "em uma subpasta?" in asked[-1]
+    choice = "Em branco"
+    assert start() == (folder / "laudo", [])
+    choice, names = "A partir de modelo…", ["a/b", "laudo", "do modelo"]
+    assert start(folder) == (folder / "do modelo", ["laudo.md"])
+    assert "Nome inválido" in told[0] and "já tem um laudo" in told[1]
+    assert start() == (None, []) and len(asked) == 4  # gave up when asked for the name
+    # the folder itself is not touched
+    assert sorted(p.name for p in folder.iterdir()) == ["do modelo", "laudo", "notas.md"]
+
+
+def test_gui_new_from_model(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Asks for the model, then for the place; the laudo that was open is not changed."""
+    from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+
+    monkeypatch.setenv("HOME", str(tmp_path))  # the default folder: does not offer to create a laudo
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    _setup_models(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    steps: list[object] = []
+    model, place = ("local", True), str(tmp_path / "novo")
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a: steps.append(list(a[3])) or model)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: steps.append("local") or (place, ""))
+    errors: list[str] = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: errors.append(a[2]))
+    window = MainWindow()
+    try:
+        assert window._project_path is None and window.new_model_action.isEnabled()
+        window.new_model_action.trigger()  # with no laudo open
+        assert steps == [["local", "vazio"], "local"] and window._project_path == tmp_path / "novo"
+        assert window.editor.text_names() == ["laudo.md"]
+        window.new_model_action.trigger()
+        assert "já tem um laudo" in errors.pop() and window._project_path == tmp_path / "novo"
+        steps.clear()
+        model = ("", False)
+        window.new_model_action.trigger()  # cancelled: the place is not asked
+        assert steps == [["local", "vazio"]]
+        model, place = ("local", True), ""
+        window.new_model_action.trigger()
+        assert window._project_path == tmp_path / "novo" and not errors
+    finally:
+        window.agent_api.stop()
+        window.close()
 
 
 def test_gui_save_first_model(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
     """With an empty templates folder, the name of the first model can be typed."""
     from PySide6.QtWidgets import QInputDialog, QMessageBox
 
+    from laudo.gui import main_window
     from laudo.gui.main_window import MainWindow
 
     models = tmp_path / "modelos"
     models.mkdir()
     save_config(Config(templates_folder=str(models)))
-    store = LauFile(tmp_path / "caso.lau")
+    store = LauFile.create_folder(tmp_path / "caso")
     store.update({"a.md": "x"})
     offered: list[list[str]] = []
     told: list[str] = []
     monkeypatch.setattr(QInputDialog, "getItem", lambda *a: offered.append(list(a[3])) or ("local", True))
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    boxes: list[QMessageBox] = []
+
+    def accept(box: QMessageBox) -> int:
+        boxes.append(box)
+        next(b for b in box.buttons() if b.text() in ("Salvar", "Substituir")).click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", accept)
+    monkeypatch.setattr(main_window, "_to_trash", main_window._delete)
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: told.append(a[2]))
     window = MainWindow(store.path)
     try:
-        window._on_new_from_model()  # nothing to choose from
+        window.new_model_action.trigger()  # nothing to choose from
         assert offered == [] and "não tem nenhum modelo" in told.pop()
         window._on_save_as_model()
-        assert offered == [[]] and "atualizado" in told.pop()
-        assert model_text_names("local") == ["a.md"]
+        assert offered == [[]] and "local.lau" in told.pop() and boxes[-1].checkBox() is None
+        assert LauFile(models / "local.lau").names() == ["a.md", "variaveis.json"]
+        store.update({"dados.json": "[]"})
+        window._on_save_as_model()
+        assert offered[-1] == ["local"] and "lixeira" in boxes[-1].text() and boxes[-1].checkBox() is not None
+        assert [p.name for p in models.iterdir()] == ["local.lau"]
     finally:
         window.agent_api.stop()
         window.close()
@@ -700,14 +823,13 @@ def test_gui_open_folder(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) 
 
     from laudo.gui.main_window import MainWindow
 
-    store = LauFile(tmp_path / "caso.lau")
-    store.create()
+    store = LauFile.create_folder(tmp_path / "caso")
     opened: list[Path] = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(Path(QUrl.toLocalFile(url))) or True)
     window = MainWindow(store.path)
     try:
         window.open_folder_action.trigger()
-        assert opened == [tmp_path]
+        assert opened == [store.folder]
     finally:
         window.agent_api.stop()
         window.close()

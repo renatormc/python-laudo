@@ -35,12 +35,13 @@ def get_template(name: str, workdir: Path) -> Path:
         document = lau.document_path(f"{name}.docx")
         if document is not None:
             return document
-        searched.append(lau.path)
+        searched.append(lau.data_dir if lau.is_folder else lau.path)
 
-    candidate = project_dir(workdir) / f"{name}.docx"
-    if candidate.is_file():
-        return candidate
-    searched.append(candidate)
+    if f"{name}.docx" not in DOCUMENTS or not LauFile(workdir).is_folder:
+        candidate = project_dir(workdir) / f"{name}.docx"
+        if candidate.is_file():
+            return candidate
+        searched.append(candidate)
 
     tpl_name = read_template_name(workdir)
     if tpl_name is not None:

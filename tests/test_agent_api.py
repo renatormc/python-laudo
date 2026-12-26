@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image
 import pytest
 
-from laudo import db
+from laudo import ai, db
 from laudo.lau_file import LauFile
 from laudo.ai import instructions_file, build_instructions, prepare_session, restore_backup
 
@@ -26,7 +26,7 @@ def app(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
     folder = tmp_path / "caso"
-    folder.mkdir()
+    LauFile.create_folder(folder)
     LauFile(folder).update({"intro.md": "[[a]]\nlinha dois\nlinha três com trecho\n"})
     LauFile(folder).update({"fim.md": "Fim.\n"})
     LauFile(folder).update({"context.txt": "perito = Fulano\n"})
@@ -255,19 +255,17 @@ def test_caption_endpoints(app, project: Path, tmp_path: Path) -> None:  # type:
         window.close()
 
 
-def test_photos_inside_the_file_and_results(app, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+def test_photos_and_results(app, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     from PySide6.QtWidgets import QMessageBox
 
-    from laudo import photos
     from laudo.gui.main_window import MainWindow, TextDialog
 
     (project / "fotos").mkdir(exist_ok=True)
     Image.new("RGB", (12, 12)).save(project / "fotos" / "sala.png")
     window = MainWindow(project)
     try:
-        photos.import_photos(project)
         _status, data = _call(app, f"{window.agent_api.base_url}/captions")
-        assert data["captions"][0]["name"] == "sala" and Path(data["captions"][0]["file"]).is_file()
+        assert data["captions"][0]["name"] == "sala" and data["captions"][0]["file"] == "fotos/sala.png"
 
         def wait() -> None:
             end = time.monotonic() + 10
@@ -290,3 +288,76 @@ def test_photos_inside_the_file_and_results(app, project: Path, monkeypatch: pyt
     finally:
         window.agent_api.stop()
         window.close()
+
+
+def test_scripts(app, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """The agent writes and runs scripts, but each version only runs if the user agrees."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from laudo import scripts
+    from laudo.gui import main_window, project_editor
+
+    ran: list[str] = []
+    monkeypatch.setattr(scripts, "run_script", lambda p, name: (
+        ran.append(name) or "pronto" if not scripts.needs_approval(p) else pytest.fail("não autorizado")))
+    asked: list[str] = []
+    answer = QMessageBox.StandardButton.Cancel
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: (asked.append(box.detailedText()), answer)[1])
+    monkeypatch.setattr(project_editor.QFile, "moveToTrash", lambda _p: True)
+    window = main_window.MainWindow(project)
+    monkeypatch.setattr(window.ai_panel, "is_running", lambda: True)
+    api = window.agent_api.base_url
+    try:
+        ai._write_backup(project, ["intro.md"])
+        assert _call(app, f"{api}/scripts")[1] == {"ok": True, "approved": True, "scripts": []}
+        assert "não encontrado" in _call(app, f"{api}/run", {"name": "importar.py"})[1]["error"]
+        assert "Informe name" in _call(app, f"{api}/run", {})[1]["error"]
+        for name in ("../fora.py", "intro.md", "interno/x.py"):
+            status, result = _call(app, f"{api}/script", {"name": name, "content": "1"})
+            assert status == 400 and "Nome inválido" in result["error"]
+
+        code = 'import util\n\nprint("a & b = 100%")\n'
+        assert _call(app, f"{api}/script", {"name": "importar.py", "content": code})[1]["approved"] is False
+        assert (project / ".laudo/importar.py").read_text(encoding="utf-8") == code
+        assert window.editor.current_text() == "importar.py" and window.editor.text_names() == ["fim.md", "intro.md"]
+        assert window.editor.script_page.editor.toPlainText() == code
+        assert _call(app, f"{api}/status")[1]["scripts"] == ["importar.py"]
+        assert _call(app, f"{api}/scripts")[1]["scripts"] == [{"name": "importar.py", "content": code}]
+
+        assert "não autorizou" in _call(app, f"{api}/run", {"name": "importar.py"})[1]["error"] and not ran and "a & b" in asked[0]
+        answer = QMessageBox.StandardButton.Yes
+        assert _call(app, f"{api}/run", {"name": "importar.py"}) == (200, {"ok": True, "result": "pronto"})
+        _call(app, f"{api}/run", {"name": "importar.py"})  # the same version: not asked again
+        assert len(ran) == 2 and len(asked) == 2
+        _call(app, f"{api}/script", {"name": "util.py", "content": "2"})  # a module of it
+        assert scripts.needs_approval(project)
+        (project / ".laudo/util.py").write_text("3")  # not even when written without the API
+        scripts.approve_content(scripts.content_digest(project) or "")
+        (project / ".laudo/util.py").write_text("4")
+        assert scripts.needs_approval(project)
+
+        # what the user is writing is not replaced
+        window.editor.open_text("util.py")
+        window.editor.script_page.editor.insertPlainText("x = 1\n")
+        assert "não salvas em util.py" in _call(app, f"{api}/script", {"name": "util.py", "content": "5"})[1]["error"]
+        assert _call(app, f"{api}/save", {})[1]["saved"] == ["util.py"]
+        assert _call(app, f"{api}/script_delete", {"name": "util.py"})[1]["ok"] and not (project / ".laudo/util.py").exists()
+        assert "não encontrado" in _call(app, f"{api}/script_delete", {"name": "util.py"})[1]["error"]
+
+        assert _call(app, f"{api}/check")[1]["changed_scripts"] == ["importar.py"]
+        assert restore_backup(project) == ["importar.py"] and not LauFile(project).read_scripts()
+        assert (project / ".laudo/interno/conflitos/importar.py").read_text(encoding="utf-8") == code
+    finally:
+        monkeypatch.setattr(window.ai_panel, "is_running", lambda: False)
+        window.agent_api.stop()
+        window.close()
+
+
+def test_restore_scripts(project: Path) -> None:
+    store = LauFile(project)
+    store.update({"preprocess.py": b"# \xff\n"})
+    ai._write_backup(project, ["intro.md"])
+    store.update({"preprocess.py": "2", "util.py": "3"})
+    assert ai.check_session(project).changed_scripts == ["preprocess.py", "util.py"]
+    assert sorted(restore_backup(project)) == ["preprocess.py", "util.py"]
+    assert store.read_scripts() == {"preprocess.py": b"# \xff\n"}

@@ -61,6 +61,8 @@ def test_window_tells_about_updates(github, monkeypatch, tmp_path):
 
     app = widgets.QApplication.instance() or widgets.QApplication([])
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))  # the default folder: does not offer to create a laudo
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     window = MainWindow()
 
     def check() -> str:

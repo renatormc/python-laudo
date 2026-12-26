@@ -51,7 +51,7 @@ class SettingsDialog(QDialog):
         form.setHorizontalSpacing(12)
 
         self.templates_edit = QLineEdit(config.templates_folder)
-        self.templates_edit.setPlaceholderText("Pasta com uma subpasta por modelo")
+        self.templates_edit.setPlaceholderText("Pasta com uma subpasta ou um .lau por modelo")
         templates_row = QWidget()
         h = QHBoxLayout(templates_row)
         h.setContentsMargins(0, 0, 0, 0)
@@ -68,7 +68,7 @@ class SettingsDialog(QDialog):
 
         hint = theme.WrapLabel(
             f"Sem extensão (.docx ou .pdf é acrescentado). Use <b>{FOLDER_PLACEHOLDER}</b> para inserir o nome da "
-            f"pasta, ou <b>{FILE_PLACEHOLDER}</b> para o nome do arquivo .lau, por exemplo: "
+            f"pasta, ou <b>{FILE_PLACEHOLDER}</b> para o nome do laudo, por exemplo: "
             f"<code>laudo-{FILE_PLACEHOLDER}</code>."
         )
         theme.set_role(hint, "muted")

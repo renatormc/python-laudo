@@ -1,4 +1,5 @@
-"""Editor for the project's ``.lau`` file: the variables as a form and each ``.md`` text in a markdown editor.
+"""Editor of a laudo: the variables as a form, each ``.md`` text in a markdown editor and the Python
+scripts in a code editor.
 
 The side list mirrors the archive: texts created, renamed or deleted outside the program show up
 automatically (QFileSystemWatcher), and unmodified texts are reloaded when changed on disk. The
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextDocumentLayout,
     QPlainTextEdit,
+    QPushButton,
     QSplitter,
     QStackedWidget,
     QToolButton,
@@ -32,20 +34,35 @@ from PySide6.QtWidgets import (
 from ..ai import sync_session, work_dir
 from ..config import Config
 from ..errors import LaudoError
-from ..lau_file import CONFLICTS_PREFIX, JSON_SUFFIX, MD_SUFFIX, VARIABLES_JSON, LauFile, ProjectFileError, decode, display_name, lau_path
+from ..lau_file import (
+    CONFLICTS_PREFIX,
+    JSON_SUFFIX,
+    MD_SUFFIX,
+    SCRIPT_SUFFIX,
+    VARIABLES_JSON,
+    LauFile,
+    ProjectFileError,
+    decode,
+    disk_name,
+    display_name,
+    is_script_name,
+    lau_path,
+    project_exists,
+)
 from ..project_files import (
     markdown_name_error,
     text_variable,
 )
+from ..scripts import NEW_SCRIPT, script_name_error
 from ..variables import Variable, parse_variables, render_variables
 from . import theme
 from .markdown_editor import InsertSources, MarkdownEdit, load_pics, load_tables
 from .markdown_highlighter import MarkdownHighlighter
+from .script_editor import PythonHighlighter, ScriptEdit
 from .variables_form import VariablesForm
 
 _VARS_ROW = 0
-_HEADER_ROW = 1
-_FIRST_TEXT_ROW = 2
+_NAME_ROLE = Qt.ItemDataRole.UserRole  # in the list: name of the file of the row
 
 
 def _fixed_font() -> QFont:
@@ -71,6 +88,8 @@ def editor_font(config: Config) -> QFont:
 
 def _usage(name: str) -> str:
     """How the template uses the file ``name``."""
+    if is_script_name(name):
+        return "Só roda quando você clica em Executar, na pasta do laudo (os arquivos do laudo ficam em .laudo/)"
     variable = text_variable(name)
     if name.lower().endswith(JSON_SUFFIX):
         return f"Dados em JSON. No modelo e nos textos: a variável {variable}"
@@ -85,31 +104,37 @@ def _split_name(name: str, default_suffix: str) -> tuple[str, str]:
     return name, default_suffix
 
 
-# ---------------------------------------------------------------- markdown page
+# ---------------------------------------------------------------- text and script pages
 @dataclass
-class _MdEntry:
-    name: str  # file name in the .lau file, e.g. intro.md
+class _Entry:
+    name: str  # entry of the laudo, e.g. intro.md or importar.py
     document: QTextDocument
-    highlighter: MarkdownHighlighter
+    highlighter: MarkdownHighlighter | PythonHighlighter
     saved_text: str  # content last seen in the .lau file
 
 
-class _TextPage(QWidget):
-    def __init__(self, parent: QWidget | None = None):
+def _order(entry: _Entry) -> tuple[bool, str]:
+    """Texts, then scripts."""
+    return is_script_name(entry.name), entry.name.lower()
+
+
+class _TextPage[E: QPlainTextEdit](QWidget):
+    def __init__(self, editor: E, parent: QWidget | None = None):
         super().__init__(parent)
         self.title = QLabel()
         theme.set_role(self.title, "title")
         self.hint = QLabel()
         theme.set_role(self.hint, "muted")
         self.hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.editor = MarkdownEdit()
-        self.editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.editor = editor
         self._blank = QTextDocument(self)
         self._blank.setDocumentLayout(QPlainTextDocumentLayout(self._blank))
         self.set_editor_font(default_editor_font())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 0, 0, 0)
-        layout.addWidget(self.title)
+        self.header = QHBoxLayout()
+        self.header.addWidget(self.title, 1)
+        layout.addLayout(self.header)
         layout.addWidget(self.hint)
         layout.addWidget(self.editor, 1)
 
@@ -118,7 +143,7 @@ class _TextPage(QWidget):
         self._blank.setDefaultFont(font)
         self.editor.setTabStopDistance(4 * self.editor.fontMetrics().horizontalAdvance(" "))
 
-    def show_entry(self, entry: _MdEntry | None) -> None:
+    def show_entry(self, entry: _Entry | None) -> None:
         if entry is None:
             self.editor.setDocument(self._blank)
             return
@@ -134,11 +159,12 @@ class ProjectEditor(QWidget):
     dirty_changed = Signal()
     message = Signal(str)
     notice = Signal(str)  # worth keeping on screen (shown in a dialog)
+    run_requested = Signal(str)  # run this script now
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._project: Path | None = None
-        self._entries: list[_MdEntry] = []
+        self._entries: list[_Entry] = []
         self._editor_font = default_editor_font()
         self._vars_dirty = False
         self._vars_on_disk: dict[str, Variable] = {}
@@ -177,10 +203,18 @@ class ProjectEditor(QWidget):
 
         self.vars_form = VariablesForm()
         self.vars_form.changed.connect(self._on_vars_changed)
-        self.text_page = _TextPage()
+        markdown = MarkdownEdit()
+        markdown.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.text_page = _TextPage(markdown)
+        self.script_page = _TextPage(ScriptEdit())
+        run_btn = QPushButton(theme.icon("gen"), "Executar")
+        run_btn.setToolTip("Salva e executa este script (Shift+F5)")
+        run_btn.clicked.connect(self._request_run)
+        self.script_page.header.addWidget(run_btn)
         self.pages = QStackedWidget()
         self.pages.addWidget(self.vars_form)
         self.pages.addWidget(self.text_page)
+        self.pages.addWidget(self.script_page)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(side)
@@ -197,36 +231,43 @@ class ProjectEditor(QWidget):
 
     # ------------------------------------------------------------ state
     def set_editor_font(self, font: QFont) -> None:
-        """Apply ``font`` to the markdown editor and to every open ``.md`` document."""
+        """Apply ``font`` to the editors and to every open document."""
         self._editor_font = QFont(font)
         self.text_page.set_editor_font(self._editor_font)
+        self.script_page.set_editor_font(self._editor_font)
         for entry in self._entries:
             entry.document.setDefaultFont(self._editor_font)
 
     def current_text(self) -> str | None:
-        """Name of the ``.md`` text shown in the editor (None when "Variáveis" is selected)."""
+        """Name of the text or script shown in the editor (None when "Variáveis" is selected)."""
         entry = self._current_entry()
         return entry.name if entry is not None else None
 
     def text_names(self) -> list[str]:
         """Names of the files (``.md`` and ``.json``) listed in the editor."""
-        return [e.name for e in self._entries]
+        return [e.name for e in self._entries if not is_script_name(e.name)]
+
+    def script_names(self) -> list[str]:
+        """Names of the Python scripts."""
+        return [e.name for e in self._entries if is_script_name(e.name)]
 
     def open_text(self, name: str, line: int | None = None, find: str = "") -> str:
-        """Show the text ``name`` (e.g. ``intro.md``), scrolled to ``line`` (1-based) and/or with the
+        """Show the text or script ``name`` (e.g. ``intro.md``), scrolled to ``line`` (1-based) and/or with the
         first occurrence of ``find`` (after that line) selected. Raises LaudoError when not found."""
         if self._project is None:
             raise LaudoError("Nenhum laudo aberto.")
         self._sync_files()
-        file_name = Path(name).name
-        if not file_name.lower().endswith((MD_SUFFIX, JSON_SUFFIX)):
-            file_name += MD_SUFFIX
+        file_name = name
+        if not is_script_name(name):
+            file_name = Path(name).name
+            if not file_name.lower().endswith((MD_SUFFIX, JSON_SUFFIX)):
+                file_name += MD_SUFFIX
         row = self._row_of(file_name)
         if row is None:
-            names = ", ".join(self.text_names()) or "nenhum"
+            names = ", ".join(e.name for e in self._entries) or "nenhum"
             raise LaudoError(f"Texto não encontrado: {name}. Disponíveis: {names}.")
         self.list.setCurrentRow(row)
-        editor = self.text_page.editor
+        editor = (self.script_page if is_script_name(file_name) else self.text_page).editor
         document = editor.document()
         cursor = QTextCursor(document)
         if line is not None:
@@ -268,8 +309,8 @@ class ProjectEditor(QWidget):
         row = _VARS_ROW
         if select is not None:
             row = self._row_of(select) or row
-        elif self._entries:
-            row = _FIRST_TEXT_ROW
+        elif self.text_names():
+            row = self._row_of(self.text_names()[0]) or row
         self.list.setCurrentRow(row)
         self._on_row_changed(row)
         self.dirty_changed.emit()
@@ -279,6 +320,7 @@ class ProjectEditor(QWidget):
         self._tidy(LauFile.close_documents)
         self._project = None
         self.text_page.show_entry(None)
+        self.script_page.show_entry(None)
         for entry in self._entries:
             entry.document.deleteLater()
         self._entries = []
@@ -293,7 +335,7 @@ class ProjectEditor(QWidget):
 
     def _tidy(self, action: Callable[[LauFile], None]) -> None:
         """Housekeeping, which must not keep a laudo from opening or closing."""
-        if self._project is None or not self._project.is_file():
+        if self._project is None or not project_exists(self._project):
             return
         try:
             action(LauFile(self._project))
@@ -355,9 +397,9 @@ class ProjectEditor(QWidget):
 
     def _require_file(self) -> None:
         """Writing after the file was moved would create another one, without captions and template."""
-        if self._project is not None and not self._project.is_file():
+        if self._project is not None and not project_exists(self._project):
             raise ProjectFileError(
-                f"O arquivo {self._project} não existe mais. Se ele foi movido ou renomeado, volte-o ao lugar "
+                f"O laudo {self._project} não existe mais. Se ele foi movido ou renomeado, volte-o ao lugar "
                 "para salvar as alterações, ou abra-o no novo local."
             )
 
@@ -366,16 +408,17 @@ class ProjectEditor(QWidget):
         self._refresh_labels()
         self.dirty_changed.emit()
 
-    def _make_entry(self, name: str, text: str) -> _MdEntry:
+    def _make_entry(self, name: str, text: str) -> _Entry:
         document = QTextDocument(self)
         document.setDocumentLayout(QPlainTextDocumentLayout(document))
         document.setDefaultFont(self._editor_font)
         document.setPlainText(text)
         document.setModified(False)
-        highlighter = MarkdownHighlighter(document, dark=theme.is_dark())
+        kind = PythonHighlighter if is_script_name(name) else MarkdownHighlighter
+        highlighter = kind(document, dark=theme.is_dark())
         # Not contentsChanged: the highlighter's re-coloring also emits it.
         document.modificationChanged.connect(self._on_modification_changed)
-        return _MdEntry(name, document, highlighter, text)
+        return _Entry(name, document, highlighter, text)
 
     def _on_modification_changed(self, _modified: bool) -> None:
         self._refresh_labels()
@@ -386,7 +429,7 @@ class ProjectEditor(QWidget):
         if self._project is None:
             return
         store = LauFile(self._project)
-        candidates = [store.folder, store.path]
+        candidates = [store.folder, store.path, *store.watched_files()]
         for copies in (work_dir(self._project), store.documents_dir):
             if copies.is_dir():
                 candidates += [copies, *(p for p in copies.iterdir() if p.suffix in (".md", ".txt", ".json", ".docx"))]
@@ -410,7 +453,7 @@ class ProjectEditor(QWidget):
         if conflicts:
             self.notice.emit(
                 f"{', '.join(map(display_name, conflicts))}: alterado ao mesmo tempo pela IA e fora dela. Ficou a versão da IA; "
-                f"a outra está dentro do {self._project.name}, em {CONFLICTS_PREFIX}."
+                f"a outra está em {disk_name(CONFLICTS_PREFIX)}."
             )
 
     def _sync_documents(self) -> None:
@@ -436,16 +479,19 @@ class ProjectEditor(QWidget):
         self._require_file()
         self._sync_session()
         self._sync_documents()
-        on_disk = {n: decode(data, errors="replace") for n, data in LauFile(self._project).read_all().items()}
+        store = LauFile(self._project)
+        files = {**store.read_all(), **store.read_scripts()}
+        on_disk = {n: decode(data, errors="replace") for n, data in files.items()}
         variables = parse_variables(on_disk.pop(VARIABLES_JSON, ""))
-        kept: list[_MdEntry] = []
+        kept: list[_Entry] = []
         changed = False
         for entry in self._entries:
             if entry.name in on_disk or entry.document.isModified():
                 kept.append(entry)
             else:
-                if self.text_page.editor.document() is entry.document:
-                    self.text_page.show_entry(None)
+                for page in (self.text_page, self.script_page):
+                    if page.editor.document() is entry.document:
+                        page.show_entry(None)
                 entry.document.deleteLater()
                 changed = True
         known = {e.name for e in kept}
@@ -453,7 +499,7 @@ class ProjectEditor(QWidget):
             if name not in known:
                 kept.append(self._make_entry(name, text))
                 changed = True
-        kept.sort(key=lambda e: e.name.lower())
+        kept.sort(key=_order)
         self._entries = kept
         for entry in kept:
             if entry.name in on_disk:
@@ -468,7 +514,7 @@ class ProjectEditor(QWidget):
                 self.message.emit("As variáveis foram alteradas fora do laudo; ao salvar, valem as do formulário.")
         self._watch()
 
-    def _reload_if_changed(self, entry: _MdEntry, text: str) -> None:
+    def _reload_if_changed(self, entry: _Entry, text: str) -> None:
         """Reload an unmodified text that changed on disk; warn when it has unsaved edits."""
         if text == entry.saved_text:
             return
@@ -496,23 +542,13 @@ class ProjectEditor(QWidget):
         self.list.clear()
         vars_item = QListWidgetItem(theme.icon("vars"), "Variáveis")
         self.list.addItem(vars_item)
-        header = QListWidgetItem("TEXTOS")
-        header.setFlags(Qt.ItemFlag.NoItemFlags)
-        small = header.font()
-        small.setPointSizeF(max(small.pointSizeF() * 0.85, 6))
-        small.setBold(True)
-        small.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.6)
-        header.setFont(small)
-        self.list.addItem(header)
-        file_icon = theme.icon("text")
-        for entry in self._entries:
-            item = QListWidgetItem(file_icon, display_name(entry.name))
-            item.setToolTip(_usage(entry.name))
-            self.list.addItem(item)
-        if not self._entries:
+        self._add_section("TEXTOS", self.text_names(), "text")
+        if self.script_names():
+            self._add_section("SCRIPTS", self.script_names(), "script")
+        if not self.text_names():
             empty = QListWidgetItem("nenhum texto — clique em +")
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
-            self.list.addItem(empty)
+            self.list.insertItem(_VARS_ROW + 2, empty)
         self._refresh_labels()
         row = self._row_of(current.name) if current is not None else None
         if row is None:
@@ -521,24 +557,38 @@ class ProjectEditor(QWidget):
         self.list.blockSignals(False)
         self._on_row_changed(row)
 
+    def _add_section(self, title: str, names: list[str], icon: str) -> None:
+        header = QListWidgetItem(title)
+        header.setFlags(Qt.ItemFlag.NoItemFlags)
+        small = header.font()
+        small.setPointSizeF(max(small.pointSizeF() * 0.85, 6))
+        small.setBold(True)
+        small.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.6)
+        header.setFont(small)
+        self.list.addItem(header)
+        for name in names:
+            item = QListWidgetItem(theme.icon(icon), display_name(name))
+            item.setData(_NAME_ROLE, name)
+            item.setToolTip(_usage(name))
+            self.list.addItem(item)
+
     def _refresh_labels(self) -> None:
         if self.list.count() == 0:
             return
         self.list.item(_VARS_ROW).setText("Variáveis *" if self._vars_dirty else "Variáveis")
-        for i, entry in enumerate(self._entries):
-            item = self.list.item(_FIRST_TEXT_ROW + i)
-            if item is not None:
-                item.setText(display_name(entry.name) + (" *" if entry.document.isModified() else ""))
+        for entry in self._entries:
+            row = self._row_of(entry.name)
+            if row is not None:
+                self.list.item(row).setText(display_name(entry.name) + (" *" if entry.document.isModified() else ""))
 
     def _row_of(self, name: str) -> int | None:
-        for i, entry in enumerate(self._entries):
-            if entry.name == name:
-                return _FIRST_TEXT_ROW + i
-        return None
+        rows = range(self.list.count())
+        return next((row for row in rows if self.list.item(row).data(_NAME_ROLE) == name), None)
 
-    def _current_entry(self) -> _MdEntry | None:
-        index = self.list.currentRow() - _FIRST_TEXT_ROW
-        return self._entries[index] if 0 <= index < len(self._entries) else None
+    def _current_entry(self) -> _Entry | None:
+        item = self.list.currentItem()
+        name = item.data(_NAME_ROLE) if item is not None else None
+        return next((e for e in self._entries if e.name == name), None)
 
     def _on_row_changed(self, row: int) -> None:
         if row == _VARS_ROW:
@@ -547,13 +597,18 @@ class ProjectEditor(QWidget):
         entry = self._current_entry()
         if entry is None:
             return
-        self.text_page.show_entry(entry)
-        self.pages.setCurrentWidget(self.text_page)
+        page = self.script_page if is_script_name(entry.name) else self.text_page
+        page.show_entry(entry)
+        self.pages.setCurrentWidget(page)
 
     def _show_context_menu(self, pos: QPoint) -> None:
         menu = QMenu(self)
         menu.addAction("Novo texto", self.new_text)
-        if self._current_entry() is not None:
+        menu.addAction("Novo script", self.new_script)
+        entry = self._current_entry()
+        if entry is not None:
+            if is_script_name(entry.name):
+                menu.addAction(theme.icon("gen"), "Executar", self._request_run)
             menu.addAction("Renomear", self.rename_text)
             menu.addAction("Excluir", self.delete_text)
         menu.exec(self.list.mapToGlobal(pos))
@@ -567,6 +622,13 @@ class ProjectEditor(QWidget):
             )
             if not ok:
                 return None
+            if current is None and text.strip().lower().endswith(SCRIPT_SUFFIX):
+                error = script_name_error(self.script_names(), text.strip())
+                if error is None:
+                    return text.strip()
+                QMessageBox.warning(self, title, error)
+                stem = text.strip()
+                continue
             stem, typed_suffix = _split_name(text.strip(), suffix)
             if current is None:
                 suffix = typed_suffix
@@ -577,39 +639,103 @@ class ProjectEditor(QWidget):
                 return f"{stem}{suffix}"
             QMessageBox.warning(self, title, error)
 
+    def _request_run(self) -> None:
+        entry = self._current_entry()
+        if entry is not None and is_script_name(entry.name):
+            self.run_requested.emit(entry.name)
+
+    def _ask_script_name(self, title: str, suggestion: str, current: str | None = None) -> str | None:
+        while True:
+            text, ok = QInputDialog.getText(self, title, "Nome do script:", text=suggestion)
+            suggestion = text.strip()
+            if suggestion and not suggestion.lower().endswith(SCRIPT_SUFFIX):
+                suggestion += SCRIPT_SUFFIX
+            if not ok or suggestion == current:
+                return None
+            error = script_name_error(self.script_names(), suggestion, current)
+            if error is None:
+                return suggestion
+            QMessageBox.warning(self, title, error)
+
     def new_text(self) -> None:
         if self._project is None:
             return
         name = self._ask_name("Novo texto")
-        if name is None:
+        if name is not None:
+            self._create("Novo texto", name)
+
+    def new_script(self) -> None:
+        if self._project is None:
             return
+        name = self._ask_script_name("Novo script", "")
+        if name is not None:
+            self._create("Novo script", name)
+
+    def _create(self, title: str, name: str) -> None:
+        content = NEW_SCRIPT if is_script_name(name) else "{}\n" if name.endswith(JSON_SUFFIX) else ""
         try:
-            self._write({name: "{}\n" if name.endswith(JSON_SUFFIX) else ""})
+            self._write({name: content})
             self._sync_files()
         except (LaudoError, OSError) as e:
-            QMessageBox.critical(self, "Novo texto", str(e))
+            QMessageBox.critical(self, title, str(e))
             return
         row = self._row_of(name)
         if row is not None:
             self.list.setCurrentRow(row)
-        self.text_page.editor.setFocus()
+        (self.script_page if is_script_name(name) else self.text_page).editor.setFocus()
+
+    def write_script(self, name: str, content: str) -> None:
+        """Create or replace a script, for the AI agent, and show it."""
+        self._check_script(name)
+        error = None if name in self.script_names() else script_name_error(self.script_names(), name)
+        if error:
+            raise LaudoError(error)
+        self._write({name: content})
+        self.open_text(name)
+
+    def remove_script(self, name: str) -> None:
+        """Send a script to the trash, for the AI agent."""
+        self._check_script(name)
+        assert self._project is not None
+        content = LauFile(self._project).read_scripts().get(name)
+        if content is None:
+            raise LaudoError(f"Script não encontrado: {name}. Disponíveis: {', '.join(self.script_names()) or 'nenhum'}.")
+        if not self._copy_to_trash(name, content):
+            raise LaudoError(f"Não foi possível mover {name} para a lixeira.")
+        self._write({name: None})
+        self._sync_files()
+
+    def _check_script(self, name: str) -> None:
+        if self._project is None:
+            raise LaudoError("Nenhum laudo aberto.")
+        self._sync_files()
+        if name in self.modified_files():
+            raise LaudoError(f"O perito tem alterações não salvas em {name}. Peça para ele salvar ou use save, e leia o script de novo.")
+
+    def _content(self, name: str) -> bytes | None:
+        assert self._project is not None
+        store = LauFile(self._project)
+        return (store.read_scripts() if is_script_name(name) else store.read_all()).get(name)
 
     def rename_text(self) -> None:
         entry = self._current_entry()
         if entry is None or self._project is None:
             return
-        target = self._ask_name("Renomear texto", entry.name)
+        if is_script_name(entry.name):
+            target = self._ask_script_name("Renomear script", entry.name, entry.name)
+        else:
+            target = self._ask_name("Renomear texto", entry.name)
         if target is None:
             return
         try:
-            content = LauFile(self._project).read_all().get(entry.name)
+            content = self._content(entry.name)
             if content is not None:
                 self._write({entry.name: None, target: content})
         except (LaudoError, OSError) as e:
             QMessageBox.critical(self, "Renomear texto", str(e))
             return
         entry.name = target
-        self._entries.sort(key=lambda e: e.name.lower())
+        self._entries.sort(key=_order)
         self._rebuild_list()
         self.list.setCurrentRow(self._row_of(target) or _VARS_ROW)
         self._watch()
@@ -622,23 +748,23 @@ class ProjectEditor(QWidget):
         if entry is None or self._project is None:
             return
         answer = QMessageBox.question(
-            self, "Excluir texto", f"Mover {display_name(entry.name)!r} para a lixeira?"
+            self, "Excluir", f"Mover {display_name(entry.name)!r} para a lixeira?"
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            content = LauFile(self._project).read_all().get(entry.name)
+            content = self._content(entry.name)
             if content is not None:
                 if not self._copy_to_trash(entry.name, content):
                     answer = QMessageBox.question(
-                        self, "Excluir texto",
+                        self, "Excluir",
                         f"Não foi possível mover {display_name(entry.name)!r} para a lixeira. Apagar definitivamente?",
                     )
                     if answer != QMessageBox.StandardButton.Yes:
                         return
                 self._write({entry.name: None})
         except (LaudoError, OSError) as e:
-            QMessageBox.critical(self, "Excluir texto", str(e))
+            QMessageBox.critical(self, "Excluir", str(e))
             return
         entry.document.setModified(False)  # lets _sync_files drop it
         self._on_disk_changed()
@@ -648,7 +774,7 @@ class ProjectEditor(QWidget):
         """Send a copy of a text of the ``.lau`` file to the system trash, from where it can be recovered."""
         assert self._project is not None
         store = LauFile(self._project)
-        path = store.state_dir() / "excluidos" / name
+        path = store.state_dir() / "excluidos" / Path(name).name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
         moved = QFile.moveToTrash(str(path))

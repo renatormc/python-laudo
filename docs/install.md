@@ -23,7 +23,7 @@ Para usar o código mais recente, que pode ter mudanças ainda não lançadas nu
 pipx install "git+https://github.com/renatormc/python-laudo.git@main"
 ```
 
-Abra o programa com o comando `laudo`, ou `laudo caso.lau` para abrir um laudo.
+Abra o programa com o comando `laudo`, ou `laudo pasta-do-laudo` para abrir um laudo.
 
 Se o pipx usar um Python mais antigo que o 3.13, indique o certo com `--python`, por exemplo `pipx install --python 3.13 "git+https://…"`.
 
