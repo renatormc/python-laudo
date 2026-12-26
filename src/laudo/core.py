@@ -302,7 +302,10 @@ def compile_laudo(source: Path, output: Path) -> Path:
         )
     replacer = DocxReferenceReplacer()
     if output.suffix != ".pdf":
-        replacer.replace_references(source, output)
+        try:
+            replacer.replace_references(source, output)
+        except PermissionError as e:
+            raise LaudoError(f"Não foi possível gravar '{output}'. Se ele estiver aberto no Word, feche-o e tente de novo.") from e
         return output
     from .pdf import convert_to_pdf
 

@@ -64,7 +64,7 @@ Versões anteriores do laudo não abrem arquivos `.lau`. Se outras pessoas traba
 
 ## Janela principal
 
-Abra um laudo com dois cliques no arquivo `.lau` (no Linux, depois de [associar os arquivos ao programa](install.md#menu-do-sistema-e-arquivos-lau)), em **Arquivo → Abrir laudo…** (Ctrl+O), em **Arquivo → Abrir recentes** (os últimos 10 laudos abertos; **Limpar lista** esvazia a lista, sem apagar nenhum laudo). Para começar um laudo, use **Arquivo → Novo laudo…** (Ctrl+Shift+N) e escolha onde salvar o `.lau`. Se já houver ali uma pasta `fotos/` com fotos, o laudo pergunta se deve movê-las para dentro do arquivo.
+Abra um laudo com dois cliques no arquivo `.lau` (no Linux, depois de [associar os arquivos ao programa](install.md#menu-do-sistema-e-arquivos-lau)), em **Arquivo → Abrir laudo…** (Ctrl+O), em **Arquivo → Abrir recentes** (os últimos 10 laudos abertos; **Limpar lista** esvazia a lista, sem apagar nenhum laudo). Sem laudo aberto, a tela inicial também mostra os recentes: clique em um para abri-lo. Para começar um laudo, use **Arquivo → Novo laudo…** (Ctrl+Shift+N) e escolha onde salvar o `.lau`. Se já houver ali uma pasta `fotos/` com fotos, o laudo pergunta se deve movê-las para dentro do arquivo.
 
 O comando `laudo` dentro de uma pasta abre o `.lau` que estiver ali; se houver mais de um, o laudo pergunta qual.
 
@@ -98,7 +98,7 @@ Barra de ferramentas (também no menu **Laudo**). Numa janela estreita, os botõ
 |---|---|
 | **Salvar** | grava os arquivos alterados (Ctrl+S) |
 | **Gerar laudo** (F5) | salva e cria o `laudo.docx` na pasta (o nome pode ser mudado nas [Configurações](#configurações)). Marque **PDF** para criar o `laudo.pdf`. Marque **Pós-edição** para manter as marcações `${...}` sem numerar (veja [Pós-edição](#pós-edição)) |
-| **Referências** (F6; no menu, **Substituir referências**) | numera as referências `${...}` do `laudo.docx` gerado com pós-edição e cria o `laudo-final.docx` (ou `laudo-final.pdf` com **PDF** marcado) |
+| **Referências** (F6; no menu, **Substituir referências**) | numera as referências `${...}` de um documento gerado com pós-edição. Uma janela pergunta o arquivo e o destino (veja [Pós-edição](#pós-edição)) |
 | **Imagens** | abre o [editor de imagens](#editor-de-imagens): legendas, nomes e grupos das fotos |
 | **Contexto** | salva e mostra **tudo** o que está disponível para o modelo (variáveis, textos, fotos). Útil para descobrir o nome exato de uma variável |
 | **Template** (no menu, **Editar template**) | abre no Word/LibreOffice o `template.docx` usado pelo laudo, na mesma ordem do **Gerar laudo** (veja [Qual modelo é usado](#qual-modelo-é-usado)). Se for o template de um modelo compartilhado, a barra de status avisa: as alterações valem para todos os laudos que usam aquele modelo. Se não houver nenhum template, a janela oferece **Importar…** (escolher um `.docx` pronto) ou **Criar em branco**, e em seguida o abre |
@@ -107,9 +107,9 @@ Barra de ferramentas (também no menu **Laudo**). Numa janela estreita, os botõ
 
 No menu **Laudo**, **Importar template…** copia um `.docx` do computador para dentro do `.lau`, como o template do laudo. Se o laudo já tiver um, a janela pergunta antes de substituí-lo. O arquivo original não é alterado, e a partir daí o template do laudo vale no lugar do modelo compartilhado. Se o template atual estiver aberto no Word/LibreOffice, feche-o antes.
 
-No menu **Arquivo**, **Abrir pasta do laudo** abre no gerenciador de arquivos a pasta onde está o `.lau` (com os documentos gerados e, se houver, a pasta `fotos/`). Ali também ficam **Novo a partir de modelo…** e **Salvar como modelo…** (veja [Modelos compartilhados](#modelos-compartilhados)).
+No menu **Arquivo**, **Fechar laudo** (Ctrl+W) fecha o laudo aberto e volta à tela inicial, perguntando antes se há alterações não salvas. **Abrir pasta do laudo** abre no gerenciador de arquivos a pasta onde está o `.lau` (com os documentos gerados e, se houver, a pasta `fotos/`). Ali também ficam **Novo a partir de modelo…** e **Salvar como modelo…** (veja [Modelos compartilhados](#modelos-compartilhados)).
 
-No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado, a opção **Abrir laudo após gerar**, a fonte do editor de textos e a ferramenta de IA (veja [Configurações](#configurações)).
+No menu **Configurações → Preferências…** (Ctrl+,) ficam a pasta de modelos, o nome do arquivo gerado, a fonte do editor de textos e a ferramenta de IA (veja [Configurações](#configurações)).
 
 As fotos são reduzidas sozinhas ao gerar o laudo, sem alterar os originais.
 
@@ -119,7 +119,7 @@ A janela usa a aparência e as cores do sistema operacional, inclusive se elas m
 
 **Ajuda → Verificar atualizações…** consulta no GitHub se há uma versão nova e, se houver, mostra o comando para instalá-la. O laudo não se atualiza sozinho nem faz essa consulta por conta própria (veja [Atualizando](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#atualizando)). Nenhum dado dos laudos é enviado.
 
-As tarefas rodam em segundo plano, e o resultado aparece numa janela. Depois de gerar um laudo, ela tem os botões **Abrir** e **Abrir pasta**; se **Abrir laudo após gerar** estiver ligado nas preferências, o documento abre direto, sem essa janela. Se algo falhar, a janela mostra o erro e os detalhes.
+As tarefas rodam em segundo plano, e o resultado aparece numa janela. Depois de gerar um laudo, ela tem os botões **Abrir** e **Abrir pasta**. Se algo falhar, a janela mostra o erro e os detalhes.
 
 ## Editor de imagens
 
@@ -411,7 +411,7 @@ Ao fechar o laudo com o agente aberto, ele pergunta antes de encerrá-lo.
 | `message` | mostra um aviso numa janela |
 | `save` | salva as alterações não salvas (textos e legendas) |
 | `gen` | gera o laudo (docx, PDF ou com pós-edição) e vê se deu erro |
-| `compile` | numera as referências de um laudo gerado com pós-edição |
+| `compile` | numera as referências de um laudo gerado com pós-edição, sem perguntar nada: lê o `laudo.docx` e cria o `laudo-final.docx` (ou `.pdf`) |
 | `context` | vê tudo o que o modelo recebe (variáveis, textos, fotos) |
 | `check` | confere as marcações do laudo desde o início da sessão |
 
@@ -475,9 +475,11 @@ Para editar o documento gerado antes de numerar as referências:
 
 1. Gere com **Pós-edição** marcado na janela. O `laudo.docx` (ou o nome configurado) sai com as marcações `${...}` intactas.
 2. Edite o `laudo.docx` à vontade (pode inserir, remover ou mover fotos e citações `${...}`).
-3. Clique em **Referências**. As referências são numeradas e o resultado vai para `laudo-final.docx` (`<nome configurado>-final.docx`) (ou `laudo-final.pdf` com **PDF** marcado).
+3. Salve e feche o documento no Word e clique em **Referências**. Na janela que aparece, confira:
+   - **Arquivo**: o `.docx` em que as referências serão numeradas. Já vem com o laudo gerado, se ele existir.
+   - **Destino**: onde salvar o resultado, em `.docx` ou `.pdf`. Por padrão é o próprio arquivo, que é **sobrescrito**. Com **PDF** marcado na barra, é um `.pdf` de mesmo nome.
 
-O `laudo.docx` editado não é alterado, então dá para corrigir e compilar de novo quantas vezes quiser. Os mesmos erros de referência (não encontrada / duplicada) são mostrados na compilação.
+Depois de sobrescrito, o documento não tem mais as marcações `${...}`, e as referências não podem ser renumeradas. Se ainda for inserir ou mover fotos, escolha outro destino: o arquivo original não é alterado, e dá para repetir quantas vezes quiser. Os mesmos erros de referência (não encontrada / duplicada) são mostrados aqui; nesse caso, nada é gravado.
 
 ## Modelos
 
@@ -544,11 +546,10 @@ As configurações valem para todos os projetos e ficam no arquivo `~/.config/la
 | `output_name` | `laudo` | **Nome do arquivo gerado**, sem extensão (`.docx` ou `.pdf` é acrescentado). `{pasta}` é trocado pelo nome da pasta, e `{arquivo}`, pelo nome do `.lau` |
 | `ai_tool` | `claude` | **Ferramenta de IA** usada em [Edição com IA](#edição-com-ia): `claude`, `opencode` ou `antigravity` |
 | `ai_command` | (vazio) | **Comando da IA**: linha de comando completa da sessão, com `{prompt}` (mensagem inicial) e `{system}` (lembrete das regras). Quando preenchido, é usado no lugar de `ai_tool` |
-| `open_after_gen` | `false` | **Abrir laudo após gerar**: abre o arquivo no programa padrão do sistema (Word, LibreOffice, leitor de PDF…) depois de **Gerar laudo** ou **Substituir referências**. |
 | `editor_font` | (vazio) | **Fonte do editor** de textos (`.md`), por exemplo `Cascadia Code` ou `Georgia`. Vazio usa a fonte monoespaçada padrão do sistema |
 | `editor_font_size` | `0` | **Tamanho da fonte do editor** em pontos (`6` a `72`). `0` usa o tamanho padrão do sistema |
 
-Exemplo: com `output_name` = `laudo-{pasta}`, gerar o laudo na pasta `caso-123` cria `laudo-caso-123.docx`. Na [pós-edição](#pós-edição), o resultado de **Substituir referências** fica em `laudo-caso-123-final.docx`.
+Exemplo: com `output_name` = `laudo-{pasta}`, gerar o laudo na pasta `caso-123` cria `laudo-caso-123.docx`.
 
 Quem usava a variável de ambiente `LAUDOS_TEMPLATES_FOLDER`: ela só é lida enquanto o arquivo de configuração não existe. Depois de salvar as configurações, vale a **Pasta de modelos**.
 

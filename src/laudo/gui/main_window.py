@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QUrl, QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QColor, QIcon, QKeySequence, QPainter, QPaintEvent, QPalette, QPen, QTextCursor
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QColor, QIcon, QKeySequence, QPainter, QPaintEvent, QPalette, QPen, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -33,7 +35,7 @@ from typing import TYPE_CHECKING
 
 from .. import photos, updates
 from ..ai import SessionCheck
-from ..config import Config, config_path, default_compile_paths, load_config
+from ..config import Config, config_path, default_compile_paths, default_output, load_config
 from ..errors import LaudoError, TemplateNotFoundError
 from ..lau_file import LAU_SUFFIX, TEMPLATE_DOCX, LauFile, display_name, find_lau_files, is_lau, project_dir
 from ..images import list_images
@@ -51,6 +53,7 @@ from ..project_files import (
 from ..recent import add_recent, clear_recent, recent_files, remove_recent
 from .agent_api import AgentApi, JsonDict, Reply, flag
 from .ai_panel import AiPanel
+from .compile_dialog import CompileDialog
 from . import theme
 from .project_editor import ProjectEditor, default_editor_font, editor_font
 from .settings_dialog import SettingsDialog
@@ -305,6 +308,8 @@ class MainWindow(QMainWindow):
         self.save_action = a("&Salvar", self._on_save, shortcut=QKeySequence.StandardKey.Save,
                              icon="save", busy=True,
                              tip="Salva todos os arquivos alterados (Ctrl+S)")
+        self.close_action = a("&Fechar laudo", self._on_close_lau, shortcut="Ctrl+W",
+                              tip="Fecha o laudo aberto e volta à tela inicial")
         self.new_model_action = a("Novo a partir de &modelo…", self._on_new_from_model, busy=True,
                                   tip="Copia os arquivos de um modelo compartilhado para este laudo e seleciona o template")
         self.save_model_action = a("Salvar como mo&delo…", self._on_save_as_model, busy=True,
@@ -315,7 +320,7 @@ class MainWindow(QMainWindow):
                             tip="gen — salva e gera o docx/pdf (F5)")
         self.compile_action = a("Substituir referências", self._on_compile, icon="compile", short="Referências", shortcut="F6", busy=True,
                                 tip="compile — numera as referências ${...} de um laudo gerado com pós-edição\n"
-                                    "(cria <nome>-final.docx, ou <nome>-final.pdf com PDF marcado)")
+                                    "(pergunta o arquivo e o destino)")
         self.captions_action = a("Imagens", self._on_captions, icon="captions", busy=True,
                                  tip="captions — legendas das fotos, renomear e organizar em grupos")
         self.context_action = a("Contexto", self._on_context, icon="context", busy=True,
@@ -351,7 +356,7 @@ class MainWindow(QMainWindow):
         self._busy_actions.append(self.recent_menu.menuAction())
         file_menu.addActions([self.open_folder_action, self.import_action])
         file_menu.addSeparator()
-        file_menu.addActions([self.new_action, self.save_action])
+        file_menu.addActions([self.new_action, self.save_action, self.close_action])
         file_menu.addSeparator()
         file_menu.addActions([self.new_model_action, self.save_model_action])
         file_menu.addSeparator()
@@ -446,6 +451,27 @@ class MainWindow(QMainWindow):
         buttons.addWidget(open_btn)
         buttons.addWidget(new_btn)
         buttons.addStretch(1)
+        self.recent_title = QLabel("Abertos recentemente")
+        self.recent_list = QListWidget()
+        self.recent_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.recent_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.recent_list.setSpacing(4)
+        self.recent_list.setAlternatingRowColors(True)
+        # Not itemActivated: it takes one or two clicks depending on the system.
+        self.recent_list.itemClicked.connect(self._on_recent_item)
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            enter = QShortcut(QKeySequence(key), self.recent_list, context=Qt.ShortcutContext.WidgetShortcut)
+            enter.activated.connect(lambda: self._on_recent_item(self.recent_list.currentItem()))
+        self.recent_box = QWidget()
+        self.recent_box.setMaximumWidth(720)
+        recent_column = QVBoxLayout(self.recent_box)
+        recent_column.setContentsMargins(0, 0, 0, 0)
+        recent_column.addWidget(self.recent_title)
+        recent_column.addWidget(self.recent_list, 1)
+        recent_row = QHBoxLayout()
+        recent_row.addStretch(1)
+        recent_row.addWidget(self.recent_box, 20)
+        recent_row.addStretch(1)
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(12)
@@ -453,8 +479,30 @@ class MainWindow(QMainWindow):
         layout.addWidget(title, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(hint, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addLayout(buttons)
+        layout.addLayout(recent_row, 20)
         layout.addStretch(1)
         return page
+
+    def _fill_recent_list(self) -> None:
+        """Recent files of the welcome page."""
+        self.recent_list.clear()
+        for path in recent_files():
+            item = QListWidgetItem(f"{path.stem}\n{path.parent}", self.recent_list)
+            item.setToolTip(str(path))
+            item.setData(Qt.ItemDataRole.UserRole, str(path))
+        count = self.recent_list.count()
+        self.recent_box.setVisible(count > 0)
+        rows = sum(self.recent_list.sizeHintForRow(row) + 2 * self.recent_list.spacing() for row in range(count))
+        height = rows + 2 * self.recent_list.frameWidth() + 2
+        self.recent_list.setMaximumHeight(height)
+        # The box too, or the layout leaves the spare height between the title and a short list.
+        spacing = self.recent_box.layout().spacing()
+        self.recent_box.setMaximumHeight(self.recent_title.sizeHint().height() + spacing + height)
+
+    def _on_recent_item(self, item: QListWidgetItem | None) -> None:
+        if item is not None:
+            path = Path(item.data(Qt.ItemDataRole.UserRole))
+            QTimer.singleShot(0, self, lambda: self._open_recent(path))  # it may rebuild the list
 
     def _quit(self) -> None:
         self.close()
@@ -508,6 +556,7 @@ class MainWindow(QMainWindow):
 
     def _update_title(self) -> None:
         path = self._project_path
+        self.close_action.setEnabled(path is not None and not self._busy)
         if path is None:
             self.setWindowTitle("Laudo")
             self.folder_label.setText("Nenhum laudo aberto")
@@ -624,9 +673,44 @@ class MainWindow(QMainWindow):
         self._project_path = None
         self.editor.close_project()
         self.editor.setEnabled(False)
+        self._fill_recent_list()
         self.pages.setCurrentIndex(0)
         self.status_label.setText("Use Arquivo → Abrir laudo… ou Novo laudo…")
         self._update_title()
+
+    def _on_close_lau(self) -> None:
+        """Back to the welcome page."""
+        if self._project_path is None or self._busy or not self._maybe_save() or not self._maybe_save_captions():
+            return
+        if self.ai_panel.is_running():
+            answer = QMessageBox.question(
+                self, "Agente de IA", "O agente de IA ainda está aberto. Encerrá-lo e fechar o laudo?"
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self.ai_panel.stop()  # takes in its last changes and checks them
+        if self._image_editor is not None:
+            self._image_editor.close()
+        self.ai_dock.hide()
+        self._close_project()
+
+    def _maybe_save_captions(self) -> bool:
+        """Ask about unsaved captions of the image editor; False means the user cancelled."""
+        if self._image_editor is None or not self._image_editor.modified_names():
+            return True
+        buttons = QMessageBox.StandardButton
+        answer = QMessageBox.question(
+            self, "Alterações não salvas", "Há legendas não salvas no editor de imagens. Salvá-las?",
+            buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save,
+        )
+        if answer == buttons.Save:
+            try:
+                self._image_editor.save_changes()
+            except (LaudoError, OSError) as e:
+                QMessageBox.critical(self, "Erro ao salvar", str(e))
+                return False
+            return True
+        return answer == buttons.Discard
 
     def _maybe_save(self) -> bool:
         """Ask about unsaved changes; False means the user cancelled."""
@@ -685,9 +769,13 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda _checked=False, p=path: self._open_recent(p))
         if paths:
             menu.addSeparator()
-            menu.addAction("Limpar lista").triggered.connect(lambda _checked=False: clear_recent())
+            menu.addAction("Limpar lista").triggered.connect(self._clear_recent)
         else:
             menu.addAction("Nenhum laudo recente").setEnabled(False)
+
+    def _clear_recent(self) -> None:
+        clear_recent()
+        self._fill_recent_list()
 
     def _open_recent(self, path: Path) -> None:
         if not path.is_file():
@@ -696,6 +784,7 @@ class MainWindow(QMainWindow):
             )
             if answer == QMessageBox.StandardButton.Yes:
                 remove_recent(path)
+                self._fill_recent_list()
             return
         if self._maybe_save():
             self._open_path(path)
@@ -835,6 +924,7 @@ class MainWindow(QMainWindow):
         self._busy = busy
         for action in self._busy_actions:
             action.setEnabled(not busy)
+        self.close_action.setEnabled(not busy and self._project_path is not None)
         self.pdf_check.setEnabled(not busy)
         self.pos_edit_check.setEnabled(not busy)
         self.status_label.setText(message)
@@ -884,24 +974,20 @@ class MainWindow(QMainWindow):
         box.exec()
 
     def _show_generated(self, title: str, message: str, path: Path, quiet: bool) -> None:
-        """Open the generated file, when enabled in the settings; otherwise tell where it is."""
+        """Tell where the generated file is, with buttons to open it or its folder."""
+        if quiet:
+            return
+
         def open_url(target: Path) -> None:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
-        try:
-            enabled = load_config().open_after_gen
-        except LaudoError:
-            enabled = False
-        if enabled:
-            open_url(path)
-        elif not quiet:
-            box = self._message_box(title, message)
-            open_btn = box.addButton("Abrir", QMessageBox.ButtonRole.ActionRole)
-            open_btn.clicked.connect(lambda: open_url(path))
-            folder_btn = box.addButton("Abrir pasta", QMessageBox.ButtonRole.ActionRole)
-            folder_btn.clicked.connect(lambda: open_url(path.parent))
-            box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            box.open()
+        box = self._message_box(title, message)
+        open_btn = box.addButton("Abrir", QMessageBox.ButtonRole.ActionRole)
+        open_btn.clicked.connect(lambda: open_url(path))
+        folder_btn = box.addButton("Abrir pasta", QMessageBox.ButtonRole.ActionRole)
+        folder_btn.clicked.connect(lambda: open_url(path.parent))
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
 
     # ------------------------------------------------------------ actions
     def _on_gen(self) -> None:
@@ -918,7 +1004,6 @@ class MainWindow(QMainWindow):
 
         def task() -> str:
             from ..core import gen_laudo
-            from ..config import default_output
 
             output = default_output(project, pdf)
             result = gen_laudo(project, output, pos_edit=pos_edit)
@@ -935,18 +1020,14 @@ class MainWindow(QMainWindow):
         if project is None:
             return
         try:
-            source, output = default_compile_paths(project, self.pdf_check.isChecked())
+            source = default_output(project, pdf=False)
         except LaudoError as e:
             self._on_error("Substituir referências", str(e), traceback.format_exc())
             return
-        if not source.is_file():
-            path, _ = QFileDialog.getOpenFileName(
-                self, "Selecionar laudo gerado com pós-edição", str(project.parent), "Documentos (*.docx)"
-            )
-            if not path:
-                return
-            source = Path(path)
-        self._compile(source, output)
+        dialog = CompileDialog(source, project.parent, self.pdf_check.isChecked(), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.source is None or dialog.output is None:
+            return
+        self._compile(dialog.source, dialog.output)
 
     def _compile(
         self, source: Path, output: Path,

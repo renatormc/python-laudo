@@ -526,6 +526,87 @@ def test_gui_open_recent(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) 
         window.close()
 
 
+def test_gui_close_laudo_and_welcome_recent(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+    from laudo.recent import recent_files
+
+    a, b = tmp_path / "a.lau", tmp_path / "b.lau"
+    LauFile(a).create()
+    LauFile(a).update({"intro.md": "um"})
+    LauFile(b).create()
+    answer = QMessageBox.StandardButton.Cancel
+    monkeypatch.setattr(QMessageBox, "question", lambda *_x: answer)
+    empty = tmp_path / "vazia"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    window = MainWindow()
+
+    def names() -> list[str]:
+        return [window.recent_list.item(i).text().splitlines()[0] for i in range(window.recent_list.count())]
+
+    try:
+        assert names() == [] and window.recent_box.isHidden() and not window.close_action.isEnabled()
+        window._open_path(b)
+        window._open_path(a)
+        assert window.pages.currentIndex() == 1 and window.close_action.isEnabled()
+
+        window.editor.open_text("intro.md")
+        window.editor.text_page.editor.insertPlainText("dois ")
+        window.close_action.trigger()  # cancelled
+        assert window._project_path == a and window.editor.is_dirty()
+        answer = QMessageBox.StandardButton.Save
+        window.close_action.trigger()
+        assert b"dois" in LauFile(a).read_all()["intro.md"]
+        assert window._project_path is None and window.pages.currentIndex() == 0
+        assert not window.close_action.isEnabled()
+        assert names() == ["a", "b"] and not window.recent_box.isHidden()
+
+        window.recent_list.itemClicked.emit(window.recent_list.item(1))
+        qapp.processEvents()
+        assert window._project_path == b
+        window.close_action.trigger()
+
+        a.unlink()
+        answer = QMessageBox.StandardButton.Yes
+        window.recent_list.itemClicked.emit(window.recent_list.item(1))
+        qapp.processEvents()
+        assert names() == ["b"] and recent_files() == [b]
+        window._clear_recent()
+        assert names() == [] and window.recent_box.isHidden()
+    finally:
+        window.agent_api.stop()
+        window.close()
+
+
+def test_gui_close_laudo_asks_about_captions(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from laudo.gui.main_window import MainWindow
+
+    LauFile(tmp_path / "a.lau").create()
+    answer = QMessageBox.StandardButton.Cancel
+    monkeypatch.setattr(QMessageBox, "question", lambda *_x: answer)
+    calls: list[str] = []
+    window = MainWindow(tmp_path / "a.lau")
+    window._image_editor = SimpleNamespace(  # type: ignore[assignment]
+        modified_names=lambda: ["sala"], save_changes=lambda: calls.append("save"), close=lambda: calls.append("close"),
+    )
+    try:
+        window.close_action.trigger()
+        assert calls == [] and window._project_path is not None
+        answer = QMessageBox.StandardButton.Save
+        window.close_action.trigger()
+        assert calls == ["save", "close"] and window._project_path is None
+    finally:
+        window._image_editor = None
+        window.agent_api.stop()
+        window.close()
+
+
 def test_recent_list_ignores_a_broken_file(isolated_home: Path, tmp_path: Path) -> None:
     from laudo.recent import add_recent, recent_files
 

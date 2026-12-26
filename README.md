@@ -33,7 +33,7 @@ O [guia de instalação](https://github.com/renatormc/python-laudo/blob/main/doc
 
 Para abrir o programa pelo menu do sistema e os arquivos `.lau` com dois cliques, veja [Menu do sistema e arquivos `.lau`](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#menu-do-sistema-e-arquivos-lau).
 
-Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{arquivo}` para incluir o nome do arquivo `.lau`, ou `{pasta}` para o da pasta, ex.: `laudo-{arquivo}`) e marcar **Abrir laudo após gerar** para o documento abrir sozinho no Word/LibreOffice.
+Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{arquivo}` para incluir o nome do arquivo `.lau`, ou `{pasta}` para o da pasta, ex.: `laudo-{arquivo}`).
 
 Laudos feitos em versões anteriores (arquivos soltos numa pasta) são convertidos ao abrir a pasta: **Arquivo → Converter pasta antiga…**.
 
@@ -77,7 +77,7 @@ A tabela com o título `Valores` é copiada para esse ponto, com a formatação.
 
 ### Editar o documento antes de numerar
 
-Marque **Pós-edição** antes de **Gerar laudo**: as marcações `${...}` ficam no documento sem numerar. Edite o `laudo.docx` no Word e depois clique em **Referências** para gerar o `laudo-final.docx` numerado.
+Marque **Pós-edição** antes de **Gerar laudo**: as marcações `${...}` ficam no documento sem numerar. Edite o `laudo.docx` no Word e depois clique em **Referências** para numerá-las (por padrão, no próprio arquivo; dá para escolher outro destino).
 
 ### Modelos compartilhados (opcional)
 

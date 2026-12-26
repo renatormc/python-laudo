@@ -3,7 +3,6 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -76,11 +75,6 @@ class SettingsDialog(QDialog):
         form.addRow("", hint)
         self.preview = QLabel()
         form.addRow("Exemplo:", self.preview)
-
-        self.open_check = QCheckBox("Abrir laudo após gerar")
-        self.open_check.setToolTip("Abre o arquivo gerado no programa padrão do sistema (Word, LibreOffice, leitor de PDF…)")
-        self.open_check.setChecked(config.open_after_gen)
-        form.addRow("", self.open_check)
 
         self._default_font = default_editor_font()
         self._font_family = config.editor_font.strip()
@@ -195,7 +189,6 @@ class SettingsDialog(QDialog):
         return Config(
             templates_folder=self.templates_edit.text().strip(),
             output_name=self.output_edit.text().strip() or DEFAULT_OUTPUT_NAME,
-            open_after_gen=self.open_check.isChecked(),
             editor_font=self._font_family,
             editor_font_size=self._font_size,
             ai_tool=self.ai_combo.currentData(),
@@ -205,7 +198,7 @@ class SettingsDialog(QDialog):
     def _update_preview(self) -> None:
         project = self._project or Path.cwd() / "laudo.lau"
         stem = output_stem(project, self._edited_config())
-        self.preview.setText(f"<code>{stem}.docx</code> &nbsp;·&nbsp; pós-edição: <code>{stem}-final.docx</code>")
+        self.preview.setText(f"<code>{stem}.docx</code>")
 
     def _save(self) -> None:
         config = self._edited_config()

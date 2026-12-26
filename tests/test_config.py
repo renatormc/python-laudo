@@ -72,33 +72,14 @@ def test_templates_folder_from_config(tmp_path: Path):
     assert get_template("template", work) == templates / "pericia" / "template.docx"
 
 
-def test_open_after_gen_roundtrip():
-    assert load_config().open_after_gen is False
-    save_config(Config(open_after_gen=True))
-    assert load_config().open_after_gen is True
-
-
-@pytest.mark.parametrize(("raw", "expected"), [("true", True), ("Sim", True), ("1", True), ("false", False), ("não", False), (True, True)])
-def test_parse_bool_values(raw: object, expected: bool):
-    from laudo.config import parse_value
-
-    assert parse_value("open_after_gen", raw) is expected
-
-
-def test_parse_bool_invalid():
-    from laudo.config import parse_value
-
-    with pytest.raises(LaudoError):
-        parse_value("open_after_gen", "talvez")
-
-
-def test_theme_of_older_versions_is_ignored():
+def test_settings_of_older_versions_are_ignored():
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('{"theme": "escuro", "output_name": "x"}', encoding="utf-8")
+    path.write_text('{"theme": "escuro", "open_after_gen": true, "output_name": "x"}', encoding="utf-8")
     assert load_config() == Config(output_name="x")
     save_config(load_config())
-    assert "theme" not in path.read_text(encoding="utf-8")
+    saved = path.read_text(encoding="utf-8")
+    assert "theme" not in saved and "open_after_gen" not in saved
 
 
 def test_editor_font_config_and_validation():

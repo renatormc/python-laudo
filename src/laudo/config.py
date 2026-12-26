@@ -23,7 +23,6 @@ _LEGACY_TEMPLATES_ENV = "LAUDOS_TEMPLATES_FOLDER"
 class Config:
     templates_folder: str = ""
     output_name: str = DEFAULT_OUTPUT_NAME
-    open_after_gen: bool = False
     editor_font: str = ""
     editor_font_size: int = 0
     # AI agent used by "Agente de IA": a preset name (see ai.AI_PRESETS)...
@@ -37,10 +36,7 @@ class Config:
 
 
 CONFIG_KEYS: tuple[str, ...] = tuple(f.name for f in fields(Config))
-_BOOL_KEYS = frozenset(f.name for f in fields(Config) if f.type in (bool, "bool"))
 _INT_KEYS = frozenset(f.name for f in fields(Config) if f.type in (int, "int"))
-_TRUE = {"1", "true", "yes", "sim", "s", "on"}
-_FALSE = {"0", "false", "no", "nao", "não", "n", "off", ""}
 
 
 def validate_editor_font_size(size: int) -> None:
@@ -51,17 +47,8 @@ def validate_editor_font_size(size: int) -> None:
         )
 
 
-def parse_value(key: str, value: object) -> str | bool | int:
+def parse_value(key: str, value: object) -> str | int:
     """Coerce a raw value to the field's type."""
-    if key in _BOOL_KEYS:
-        if isinstance(value, bool):
-            return value
-        text = str(value).strip().lower()
-        if text in _TRUE:
-            return True
-        if text in _FALSE:
-            return False
-        raise LaudoError(f"Valor inválido para {key}: {value!r} (use true ou false).")
     if key in _INT_KEYS:
         if isinstance(value, bool):
             raise LaudoError(f"Valor inválido para {key}: {value!r} (esperado um número inteiro).")
@@ -140,6 +127,6 @@ def default_output(project: Path, pdf: bool, config: Config | None = None) -> Pa
 
 
 def default_compile_paths(project: Path, pdf: bool, config: Config | None = None) -> tuple[Path, Path]:
-    """(source, output) for ``compile``: ``<name>.docx`` -> ``<name>-final.docx/.pdf``."""
+    """(source, output) for ``compile`` of the agent API (the window asks for both): ``<name>.docx`` -> ``<name>-final.docx/.pdf``."""
     stem, folder = output_stem(project, config), project_dir(project)
     return folder / f"{stem}.docx", folder / f"{stem}-final{'.pdf' if pdf else '.docx'}"
