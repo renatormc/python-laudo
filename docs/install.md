@@ -1,48 +1,61 @@
 # Instalando o laudo
 
-O laudo é distribuído pronto para usar: **não precisa de Python** nem de outro instalador. Baixe a versão mais recente em:
+O laudo é instalado direto do GitHub com o `pipx`. Não há instalador nem pacote no PyPI.
 
-**<https://github.com/renatormc/python-laudo/releases/latest>**
+## Antes de instalar
 
-Para gerar PDF, instale também o [LibreOffice](https://pt-br.libreoffice.org/baixe-ja/libreoffice-novo/).
+- [Python](https://www.python.org/downloads/) 3.13 ou mais novo
+- [Git](https://git-scm.com/downloads)
+- [pipx](https://pipx.pypa.io/stable/installation/) (depois de instalá-lo, execute `pipx ensurepath` e abra um terminal novo)
+- [LibreOffice](https://pt-br.libreoffice.org/baixe-ja/libreoffice-novo/), só para gerar PDF
 
-## Windows
+## Instalando
 
-1. Baixe `laudo-windows-x86_64-setup.exe` e execute-o. Não é preciso ser administrador: o programa é instalado só para o seu usuário.
-2. Abra o **Laudo** pelo Menu Iniciar.
-
-O instalador já cria o atalho e faz os arquivos `.lau` abrirem com dois cliques. Para remover o programa, use **Configurações → Aplicativos** do Windows; os seus laudos não são apagados.
-
-O Windows pode mostrar o aviso "O Windows protegeu o computador", porque o programa não tem assinatura digital: clique em **Mais informações → Executar assim mesmo**.
-
-## Linux
-
-Baixe `laudo-linux-x86_64.AppImage`, coloque-o num lugar definitivo e dê permissão de execução:
+Escolha uma versão na [lista de tags](https://github.com/renatormc/python-laudo/tags) e coloque-a depois do `@`:
 
 ```bash
-mkdir -p ~/Applications
-mv ~/Downloads/laudo-linux-x86_64.AppImage ~/Applications/
-chmod +x ~/Applications/laudo-linux-x86_64.AppImage
-~/Applications/laudo-linux-x86_64.AppImage
+pipx install "git+https://github.com/renatormc/python-laudo.git@v0.8.0"
 ```
 
-Funciona em distribuições x86_64 com glibc 2.35 ou mais nova (Ubuntu 22.04, Debian 12, Fedora 36 e posteriores). Se aparecer um erro sobre **FUSE**, instale o pacote `fuse3` da sua distribuição, ou execute com `--appimage-extract-and-run`.
+Para usar o código mais recente, que pode ter mudanças ainda não lançadas numa versão, instale o branch `main`:
+
+```bash
+pipx install "git+https://github.com/renatormc/python-laudo.git@main"
+```
+
+Abra o programa com o comando `laudo`, ou `laudo caso.lau` para abrir um laudo.
+
+Se o pipx usar um Python mais antigo que o 3.13, indique o certo com `--python`, por exemplo `pipx install --python 3.13 "git+https://…"`.
 
 ## Menu do sistema e arquivos `.lau`
 
-No Windows, o instalador já cuida disso.
+O pipx só cria o comando `laudo`. O atalho no menu e a abertura de arquivos `.lau` com dois cliques são opcionais.
 
-No Linux, para ter o **Laudo** no menu de aplicativos e abrir arquivos `.lau` com dois cliques, execute no terminal (ajuste a primeira linha se o AppImage estiver em outro lugar):
+### Windows
+
+Para criar o atalho no Menu Iniciar, execute no PowerShell:
+
+```powershell
+$atalho = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Programs'))\Laudo.lnk")
+$atalho.TargetPath = (Get-Command laudo).Source
+$atalho.Save()
+```
+
+Para os arquivos `.lau`, clique com o botão direito em um deles, escolha **Abrir com → Escolher outro aplicativo**, aponte para o `laudo.exe` (o comando `(Get-Command laudo).Source` mostra onde ele está) e marque a opção de usar sempre esse aplicativo.
+
+### Linux
+
+Execute no terminal:
 
 ```bash
-app=~/Applications/laudo-linux-x86_64.AppImage
+app=$(command -v laudo)
+icon=$(ls "$(pipx environment --value PIPX_LOCAL_VENVS)"/laudo/lib/python3*/site-packages/laudo/gui/assets/icon.png)
 share=~/.local/share
 mkdir -p "$share"/applications "$share"/mime/packages "$share"/icons/hicolor/256x256/{apps,mimetypes}
 
 # Ícone do programa e dos arquivos .lau
-(cd "$(mktemp -d)" && "$app" --appimage-extract laudo.png >/dev/null &&
-  cp squashfs-root/laudo.png "$share"/icons/hicolor/256x256/apps/laudo.png &&
-  cp squashfs-root/laudo.png "$share"/icons/hicolor/256x256/mimetypes/application-x-laudo.png)
+cp "$icon" "$share"/icons/hicolor/256x256/apps/laudo.png
+cp "$icon" "$share"/icons/hicolor/256x256/mimetypes/application-x-laudo.png
 
 # Entrada no menu
 cat > "$share"/applications/laudo.desktop <<EOF
@@ -74,7 +87,7 @@ update-mime-database "$share"/mime
 update-desktop-database "$share"/applications
 ```
 
-Se algo não aparecer logo, saia da sessão e entre de novo. Se mudar o programa de lugar, execute os comandos de novo.
+Se algo não aparecer logo, saia da sessão e entre de novo. Ao atualizar o laudo, não é preciso repetir os comandos.
 
 Para desfazer (vale também para a integração feita pela janela nas versões até a 0.6.1):
 
@@ -88,13 +101,29 @@ update-desktop-database "$share"/applications
 
 ## Atualizando
 
-O laudo avisa ao abrir quando há uma versão nova; para consultar na hora, use **Ajuda → Verificar atualizações…**.
+**Ajuda → Verificar atualizações…** consulta se há uma versão nova e mostra o comando para instalá-la. Feche o laudo e instale por cima, com `--force` e a versão desejada:
 
-Feche o laudo e baixe a versão nova.
+```bash
+pipx install --force "git+https://github.com/renatormc/python-laudo.git@v0.8.0"
+```
 
-- **Windows**: execute o instalador novo; ele substitui a versão instalada. Se você usava o `.zip` da versão 0.6.0, instale e depois apague a pasta antiga.
-- **Linux**: substitua o AppImage no mesmo lugar e repita o `chmod +x`. O nome não muda entre as versões, então a entrada no menu continua valendo.
+O mesmo comando serve para voltar a uma versão anterior. Quem usa o branch `main` repete o comando com `@main`. Não use `pipx upgrade laudo`: numa instalação feita por tag, ele continua na mesma versão.
 
-## Vindo da instalação com pipx
+## Removendo
 
-O laudo não é mais publicado no PyPI, então `pipx upgrade laudo` não traz versões novas. Remova a instalação antiga com `pipx uninstall laudo` e instale como descrito acima (no Linux, refaça também a parte do menu do sistema). Os laudos e as configurações continuam os mesmos.
+```bash
+pipx uninstall laudo
+```
+
+Os seus laudos e as configurações não são apagados.
+
+## Vindo do instalador ou do AppImage
+
+As versões 0.6.0 a 0.7.0 também foram distribuídas como programa pronto. Ele não recebe mais versões novas, e a verificação de atualizações dele não avisa sobre as próximas. Os laudos e as configurações continuam os mesmos depois da troca.
+
+- **Windows**: remova o **Laudo** em **Configurações → Aplicativos** (ou apague a pasta, se usava o `.zip` da 0.6.0) e instale como descrito acima.
+- **Linux**: apague o AppImage, instale como descrito acima e refaça a parte do [menu do sistema](#linux), porque a entrada antiga aponta para o AppImage.
+
+## Vindo da instalação antiga pelo PyPI
+
+Se você instalou com `pipx install laudo`, use o comando de instalação acima com `--force`: o PyPI não recebe mais versões novas.

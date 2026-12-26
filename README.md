@@ -4,14 +4,19 @@ Escreva o laudo em **Markdown**, coloque as fotos numa pasta e receba um documen
 
 ## Instalação
 
-Baixe a [versão mais recente](https://github.com/renatormc/python-laudo/releases/latest); não é preciso ter o Python.
+O laudo é instalado direto do GitHub com o [pipx](https://pipx.pypa.io/stable/installation/). É preciso ter o Python 3.13 ou mais novo e o [Git](https://git-scm.com/downloads):
 
-- **Windows**: baixe `laudo-windows-x86_64-setup.exe` e execute-o.
-- **Linux**: baixe `laudo-linux-x86_64.AppImage`, dê permissão de execução (`chmod +x`) e abra-o.
+```bash
+# uma versão específica (veja as tags em https://github.com/renatormc/python-laudo/tags)
+pipx install "git+https://github.com/renatormc/python-laudo.git@v0.8.0"
 
-Para gerar PDF, instale também o [LibreOffice](https://pt-br.libreoffice.org/baixe-ja/libreoffice-novo/).
+# ou o código mais recente
+pipx install "git+https://github.com/renatormc/python-laudo.git@main"
+```
 
-O [guia de instalação](https://github.com/renatormc/python-laudo/blob/main/docs/install.md) explica como atualizar e migrar da instalação com `pipx`.
+Depois, abra o programa com o comando `laudo`. Para gerar PDF, instale também o [LibreOffice](https://pt-br.libreoffice.org/baixe-ja/libreoffice-novo/).
+
+O [guia de instalação](https://github.com/renatormc/python-laudo/blob/main/docs/install.md) explica como atualizar, pôr o programa no menu do sistema e migrar do instalador ou do AppImage.
 
 ## Primeiros passos
 
@@ -26,7 +31,7 @@ O [guia de instalação](https://github.com/renatormc/python-laudo/blob/main/doc
    - **Gerar laudo** — cria o `laudo.docx` (marque **PDF** para gerar `laudo.pdf`).
    - **Template** / **Tabelas** — abrem o `template.docx` e o `tabelas.docx` no Word/LibreOffice; o que você salvar volta para o `.lau` (se o `tabelas.docx` não existir, ele é criado com os estilos do template).
 
-No Windows, o instalador já põe o programa no Menu Iniciar e faz os arquivos `.lau` abrirem com dois cliques. No Linux, veja [Menu do sistema e arquivos `.lau`](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#menu-do-sistema-e-arquivos-lau).
+Para abrir o programa pelo menu do sistema e os arquivos `.lau` com dois cliques, veja [Menu do sistema e arquivos `.lau`](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#menu-do-sistema-e-arquivos-lau).
 
 Em **Configurações → Preferências…** você pode mudar o nome do arquivo gerado (use `{arquivo}` para incluir o nome do arquivo `.lau`, ou `{pasta}` para o da pasta, ex.: `laudo-{arquivo}`) e marcar **Abrir laudo após gerar** para o documento abrir sozinho no Word/LibreOffice.
 

@@ -35,7 +35,6 @@ from .. import photos, updates
 from ..ai import SessionCheck
 from ..config import Config, config_path, default_compile_paths, load_config
 from ..errors import LaudoError, TemplateNotFoundError
-from ..frozen import is_frozen
 from ..lau_file import LAU_SUFFIX, TEMPLATE_DOCX, LauFile, display_name, find_lau_files, is_lau, project_dir
 from ..images import list_images
 from ..globals.table_func import TABLES_FILENAME, create_tables_file
@@ -75,14 +74,12 @@ def install_qt_translations(app: QApplication) -> None:
 
 
 # Windows groups taskbar buttons by AppUserModelID; without one, a process started by
-# pythonw.exe is shown as "Python" with Python's icon instead of the window icon. The packaged program
-# must not set one: no installed shortcut has this ID, so Windows would not relate the window to
-# laudo.exe and its icon, and the taskbar button could be left without any.
+# pythonw.exe is shown as "Python" with Python's icon instead of the window icon.
 WINDOWS_APP_ID = "renatormc.laudo.gui"
 
 
 def _set_windows_app_id() -> None:
-    if sys.platform != "win32" or is_frozen():
+    if sys.platform != "win32":
         return
     import ctypes
 
@@ -466,57 +463,29 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl(USER_GUIDE_URL))
 
     # ------------------------------------------------------------ updates
-    def start_automatic_update_check(self) -> None:
-        """Look for a new release without disturbing: failures and "no news" are not shown."""
-        if updates.automatic_check_due():
-            self._check_updates(automatic=True)
-
     def _on_check_updates(self) -> None:
-        self._check_updates(automatic=False)
-
-    def _check_updates(self, automatic: bool) -> None:
         # Not _run_task: it must not block the window nor appear as a running task.
         self.update_action.setEnabled(False)
         worker = _Worker(lambda: updates.check() or "")
         worker.setAutoDelete(False)
         self._workers.add(worker)
 
-        def done() -> None:
+        def done(message: str) -> None:
             self._workers.discard(worker)
             self.update_action.setEnabled(True)
+            self._notify("Atualizações", message)
 
         def finished(version: str) -> None:
-            done()
-            if version and not (automatic and updates.is_ignored(version)):
-                self._show_update(version)
-            elif not automatic:
-                self._notify("Atualizações", f"Você já usa a versão mais recente do laudo ({updates.current_version()}).")
-
-        def failed(message: str, _tb: str) -> None:
-            done()
-            if not automatic:
-                self._notify("Atualizações", message)
+            current = updates.current_version()
+            if version:
+                done(f"Há uma versão nova do laudo: {version} (você usa a {current}).\n\n"
+                     f"Para atualizar, feche o laudo e execute no terminal:\n\n{updates.install_command(version)}")
+            else:
+                done(f"Você já usa a versão mais recente do laudo ({current}).")
 
         worker.signals.finished.connect(finished)
-        worker.signals.failed.connect(failed)
+        worker.signals.failed.connect(lambda message, _tb: done(message))
         self._pool.start(worker)
-
-    def _show_update(self, version: str) -> None:
-        box = QMessageBox(QMessageBox.Icon.Information, "Atualizações", f"Há uma versão nova do laudo: {version}",
-                          QMessageBox.StandardButton.NoButton, self)
-        how = "execute o instalador" if sys.platform == "win32" else "substitua o programa no mesmo lugar"
-        box.setInformativeText(
-            f"Você usa a {updates.current_version()}. Para atualizar, baixe a versão nova, feche o laudo e {how}."
-        )
-        download = box.addButton("Abrir página de download", QMessageBox.ButtonRole.AcceptRole)
-        ignore = box.addButton("Ignorar esta versão", QMessageBox.ButtonRole.DestructiveRole)
-        later = box.addButton("Depois", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(download)
-        box.setEscapeButton(later)
-        download.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(updates.RELEASES_URL)))
-        ignore.clicked.connect(lambda: updates.ignore_version(version))
-        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        box.open()
 
     # ------------------------------------------------------------ project files
     def _show_message(self, text: str) -> None:
@@ -1498,5 +1467,4 @@ def run_main(path: Path | None = None) -> None:
     app.setDesktopFileName("laudo")  # name of laudo.desktop (docs/install.md): taskbar icon on Linux
     window = MainWindow(path)
     window.showMaximized()
-    QTimer.singleShot(2000, window.start_automatic_update_check)
     sys.exit(app.exec())

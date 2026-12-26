@@ -1,26 +1,28 @@
-import sys
+import io
 import urllib.error
-from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
 from laudo import updates
-from laudo.config import Config
 from laudo.errors import LaudoError
+
+
+def refs(*names: str) -> bytes:
+    """List of references as GitHub sends it (git smart HTTP protocol)."""
+    lines = "".join(f"003e{'a' * 40} {name}\n" for name in names)
+    return f"001e# service=git-upload-pack\n0000015a{'a' * 40} HEAD\0multi_ack agent=git/x\n{lines}0000".encode()
 
 
 @pytest.fixture
 def github(monkeypatch: pytest.MonkeyPatch):
-    """Fake answer of GitHub: set ``.url`` (where latest redirects to) or ``.error``."""
-    import contextlib
-
-    answer = SimpleNamespace(url="", error=None)
+    """Fake answer of GitHub: set ``.refs`` or ``.error``."""
+    answer = SimpleNamespace(refs=b"", error=None)
 
     def urlopen(*_args, **_kwargs):
         if answer.error:
             raise answer.error
-        return contextlib.nullcontext(answer)
+        return io.BytesIO(answer.refs)
 
     monkeypatch.setattr(updates.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(updates, "current_version", lambda: "0.6.0")
@@ -28,39 +30,28 @@ def github(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize("new, old, expected", [
-    ("0.10.0", "0.9.0", True), ("v1.0", "0.9.9", True), ("0.6.0", "0.6.0", False), ("0.6", "0.6.0", False),
+    ("0.10.0", "0.9.0", True), ("1.0", "0.9.9", True), ("0.6.0", "0.6.0", False), ("0.6", "0.6.0", False),
     ("0.5.9", "0.6.0", False), ("abc", "0.6.0", False),
 ])
 def test_is_newer(new: str, old: str, expected: bool):
     assert updates.is_newer(new, old) is expected
 
 
-def test_check(github):
-    base = "https://github.com/renatormc/python-laudo/releases"
-    for url, expected in ((f"{base}/tag/v0.7.0", "0.7.0"), (f"{base}/tag/v0.6.0", None), (base, None)):
-        github.url = url
-        assert updates.check() == expected
+@pytest.mark.parametrize("names, expected", [
+    (("refs/heads/main", "refs/tags/v0.10.0", "refs/tags/v0.10.0^{}", "refs/tags/v0.9.0"), "0.10.0"),
+    (("refs/tags/v0.6.0",), None),
+    (("refs/heads/v9.0", "refs/tags/v9.0-beta", "refs/tags/teste"), None),
+    ((), None),
+])
+def test_check(github, names: tuple[str, ...], expected: str | None):
+    github.refs = refs(*names)
+    assert updates.check() == expected
 
 
-def test_check_offline(github, monkeypatch):
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
+def test_check_offline(github):
     github.error = urllib.error.URLError("sem rede")
     with pytest.raises(LaudoError, match="sem rede"):
         updates.check()
-    assert updates.automatic_check_due()  # not counted: tries again next time
-
-
-def test_automatic_check_once_a_day(github, monkeypatch):
-    assert not updates.automatic_check_due()  # running from source
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    assert updates.automatic_check_due()
-    assert not updates.automatic_check_due(Config(check_updates=False))
-    updates.check()
-    assert not updates.automatic_check_due()
-    updates.ignore_version("0.7.0")
-    assert updates.is_ignored("0.7.0") and not updates.automatic_check_due()
-    updates._save_state(verificado=(datetime.now() - timedelta(days=2)).isoformat())
-    assert updates.automatic_check_due()
 
 
 def test_window_tells_about_updates(github, monkeypatch, tmp_path):
@@ -72,26 +63,23 @@ def test_window_tells_about_updates(github, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     window = MainWindow()
 
-    def check(automatic: bool) -> list[str]:
-        window._check_updates(automatic)
+    def check() -> str:
+        window._on_check_updates()
         window._pool.waitForDone(5000)
         app.processEvents()
-        boxes = [b for b in window.findChildren(widgets.QMessageBox) if b.isVisible()]
-        texts = [b.text() for b in boxes]
-        for box in boxes:
-            box.close()
+        [box] = [b for b in window.findChildren(widgets.QMessageBox) if b.isVisible()]
+        text = box.text()
+        box.close()
         app.processEvents()
         assert window.update_action.isEnabled() and not window._workers
-        return texts
+        return text
 
     try:
-        github.url = "https://github.com/x/releases/tag/v0.7.0"
-        assert "0.7.0" in check(automatic=True)[0]
-        updates.ignore_version("0.7.0")
-        assert check(automatic=True) == []
-        assert "0.7.0" in check(automatic=False)[0]
+        github.refs = refs("refs/tags/v0.7.0")
+        assert updates.install_command("0.7.0") in check()
+        github.refs = refs("refs/tags/v0.6.0")
+        assert "mais recente" in check()
         github.error = urllib.error.URLError("sem rede")
-        assert check(automatic=True) == []
-        assert "sem rede" in check(automatic=False)[0]
+        assert "sem rede" in check()
     finally:
         window.close()

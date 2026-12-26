@@ -26,7 +26,6 @@ class Config:
     open_after_gen: bool = False
     editor_font: str = ""
     editor_font_size: int = 0
-    check_updates: bool = True  # look for a new release when the window opens (updates.py)
     # AI agent used by "Agente de IA": a preset name (see ai.AI_PRESETS)...
     ai_tool: str = "claude"
     # ...or a full command line, with {prompt} where the prompt goes (overrides ai_tool).

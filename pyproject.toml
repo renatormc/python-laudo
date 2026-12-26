@@ -1,6 +1,6 @@
 [project]
 name = "laudo"
-version = "0.7.0"
+version = "0.8.0"
 description = "Desktop editor of forensic reports, using docxtpl templates"
 readme = "README.md"
 authors = [
@@ -9,7 +9,7 @@ authors = [
 requires-python = ">=3.13"
 license = { text = "MIT" }
 classifiers = [
-    "Private :: Do Not Upload",  # not on PyPI: distributed in GitHub releases
+    "Private :: Do Not Upload",  # not on PyPI: installed from GitHub with pipx
     "Development Status :: 3 - Alpha",
     "Environment :: X11 Applications :: Qt",
     "Intended Audience :: Legal Industry",
@@ -41,7 +41,6 @@ Issues = "https://github.com/renatormc/python-laudo/issues"
 [dependency-groups]
 dev = [
     "mypy>=1.20.2",
-    "pyinstaller>=6.20.0",
     "pytest>=8.0",
     "types-beautifulsoup4>=4.12.0.20250516",
     "types-pillow",

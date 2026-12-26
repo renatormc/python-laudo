@@ -117,7 +117,7 @@ A janela usa a aparência e as cores do sistema operacional, inclusive se elas m
 
 **Ajuda → Guia do usuário** (tecla F1) abre este guia no navegador.
 
-**Ajuda → Verificar atualizações…** consulta no GitHub se há uma versão nova. O programa pronto (AppImage ou Windows) também faz isso sozinho ao abrir, no máximo uma vez por dia, e só avisa se houver novidade: **Abrir página de download** leva ao arquivo novo, e **Ignorar esta versão** dispensa o aviso até sair a próxima. O laudo não se atualiza sozinho: [instale a versão nova](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#atualizando). Nenhum dado dos laudos é enviado, e a verificação automática pode ser desligada em **Configurações → Preferências…**.
+**Ajuda → Verificar atualizações…** consulta no GitHub se há uma versão nova e, se houver, mostra o comando para instalá-la. O laudo não se atualiza sozinho nem faz essa consulta por conta própria (veja [Atualizando](https://github.com/renatormc/python-laudo/blob/main/docs/install.md#atualizando)). Nenhum dado dos laudos é enviado.
 
 As tarefas rodam em segundo plano, e o resultado aparece numa janela. Depois de gerar um laudo, ela tem os botões **Abrir** e **Abrir pasta**; se **Abrir laudo após gerar** estiver ligado nas preferências, o documento abre direto, sem essa janela. Se algo falhar, a janela mostra o erro e os detalhes.
 
@@ -547,7 +547,6 @@ As configurações valem para todos os projetos e ficam no arquivo `~/.config/la
 | `open_after_gen` | `false` | **Abrir laudo após gerar**: abre o arquivo no programa padrão do sistema (Word, LibreOffice, leitor de PDF…) depois de **Gerar laudo** ou **Substituir referências**. |
 | `editor_font` | (vazio) | **Fonte do editor** de textos (`.md`), por exemplo `Cascadia Code` ou `Georgia`. Vazio usa a fonte monoespaçada padrão do sistema |
 | `editor_font_size` | `0` | **Tamanho da fonte do editor** em pontos (`6` a `72`). `0` usa o tamanho padrão do sistema |
-| `check_updates` | `true` | **Verificar atualizações ao abrir**: consulta no GitHub, no máximo uma vez por dia, se há uma versão nova (só no programa pronto) |
 
 Exemplo: com `output_name` = `laudo-{pasta}`, gerar o laudo na pasta `caso-123` cria `laudo-caso-123.docx`. Na [pós-edição](#pós-edição), o resultado de **Substituir referências** fica em `laudo-caso-123-final.docx`.
 
