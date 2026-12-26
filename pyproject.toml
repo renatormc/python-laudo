@@ -1,6 +1,6 @@
 [project]
 name = "laudo"
-version = "0.8.0"
+version = "0.9.0"
 description = "Desktop editor of forensic reports, using docxtpl templates"
 readme = "README.md"
 authors = [

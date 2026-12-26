@@ -8,7 +8,7 @@ O laudo é instalado direto do GitHub com o [pipx](https://pipx.pypa.io/stable/i
 
 ```bash
 # uma versão específica (veja as tags em https://github.com/renatormc/python-laudo/tags)
-pipx install "git+https://github.com/renatormc/python-laudo.git@v0.8.0"
+pipx install "git+https://github.com/renatormc/python-laudo.git@v0.9.0"
 
 # ou o código mais recente
 pipx install "git+https://github.com/renatormc/python-laudo.git@main"

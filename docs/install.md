@@ -14,7 +14,7 @@ O laudo é instalado direto do GitHub com o `pipx`. Não há instalador nem paco
 Escolha uma versão na [lista de tags](https://github.com/renatormc/python-laudo/tags) e coloque-a depois do `@`:
 
 ```bash
-pipx install "git+https://github.com/renatormc/python-laudo.git@v0.8.0"
+pipx install "git+https://github.com/renatormc/python-laudo.git@v0.9.0"
 ```
 
 Para usar o código mais recente, que pode ter mudanças ainda não lançadas numa versão, instale o branch `main`:
@@ -104,7 +104,7 @@ update-desktop-database "$share"/applications
 **Ajuda → Verificar atualizações…** consulta se há uma versão nova e mostra o comando para instalá-la. Feche o laudo e instale por cima, com `--force` e a versão desejada:
 
 ```bash
-pipx install --force "git+https://github.com/renatormc/python-laudo.git@v0.8.0"
+pipx install --force "git+https://github.com/renatormc/python-laudo.git@v0.9.0"
 ```
 
 O mesmo comando serve para voltar a uma versão anterior. Quem usa o branch `main` repete o comando com `@main`. Não use `pipx upgrade laudo`: numa instalação feita por tag, ele continua na mesma versão.
