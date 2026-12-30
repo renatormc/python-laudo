@@ -30,7 +30,7 @@ from laudo.errors import LaudoError
 def _run_session(project: Path, files: list[Path] | None, *, config: Config) -> int:
     """What the window does, without the terminal."""
     command = prepare_session(project, files, config=config)
-    code = subprocess.run(command, cwd=project_dir(project.resolve())).returncode
+    code = subprocess.run(command.argv, cwd=project_dir(project.resolve())).returncode
     sync_session(project)
     return code
 
@@ -134,6 +134,9 @@ def test_build_command() -> None:
     assert build_command(f'"{sys.executable}"', "hello", "note")[1:] == ["hello"]
     with pytest.raises(LaudoError, match="não encontrado"):
         build_command("programa-que-nao-existe-123 {prompt}", "hello", "note")
+    extra = {"{mcp_config}": "c.json", "{mcp_url}": "http://u"}
+    cmd = build_command(f'"{sys.executable}" --mcp {{mcp_config}} --url={{mcp_url}}', "hello", "note", extra)
+    assert cmd[1:] == ["--mcp", "c.json", "--url=http://u", "hello"]
 
 
 def test_session_prose_edit_is_kept_and_can_be_undone(project: Path, tmp_path: Path) -> None:

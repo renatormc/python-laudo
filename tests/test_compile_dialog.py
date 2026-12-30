@@ -87,5 +87,5 @@ def test_window_overwrites_the_document_by_default(qapp, source: Path, tmp_path:
         for box in window.findChildren(QMessageBox):
             box.accept()
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()

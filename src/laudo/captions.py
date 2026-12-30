@@ -1,4 +1,4 @@
-"""Captions and labels of the photos, by photo name (used by the AI agent through ``gui/agent_api.py``).
+"""Captions and labels of the photos, by photo name (used by the AI agent through the MCP server, ``gui/mcp_server.py``).
 
 The name of a photo is its file name without extension (``fotos/local/sala.jpg`` → ``"sala"``), the one
 used in ``image(sala)`` and ``${sala}``; names with the extension of the image are accepted too.

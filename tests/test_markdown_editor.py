@@ -233,5 +233,5 @@ def test_editor_font_applied_in_window_and_settings_dialog(qapp, tmp_path: Path)
         for entry in window.editor._entries:
             assert entry.document.defaultFont().pointSize() == 13
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()

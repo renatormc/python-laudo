@@ -189,5 +189,5 @@ def test_window(folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         window._open_path(tmp_path / "meu caso.lau")
         assert window._project_path == folder and not needs_approval(folder)
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()

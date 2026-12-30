@@ -8,6 +8,12 @@ first prompt telling it to read that file. The GUI runs it in its embedded termi
 (``gui/terminal_widget.py``), in the project folder. The user then
 talks to the agent as usual.
 
+The window drives nothing through the terminal: it has an MCP server (``gui/mcp_server.py``) whose
+tools the agent calls to show texts, save, generate, edit captions and scripts. ``prepare_session``
+starts the agent already configured to use it (``_connect_mcp``: ``--mcp-config`` for Claude Code,
+``OPENCODE_CONFIG_CONTENT`` for opencode, ``.agents/mcp_config.json`` of the folder for the
+Antigravity CLI, removed by ``end_session``; ``{mcp_config}``/``{mcp_url}`` in a custom command).
+
 The session does not touch the files of the laudo: it works on a copy of the texts in
 ``work_dir()``. ``sync_session`` carries changes both ways between that copy and
 the ``.lau`` file; it runs while the agent works (on every change on disk) and before each check or undo.
@@ -30,11 +36,14 @@ from pathlib import Path
 
 from . import db
 from .config import Config, load_config
-from .lau_file import CONFLICTS_PREFIX, LauFile, decode, digest, disk_name, display_name, is_context_name, read_loose
+from .lau_file import CONFLICTS_PREFIX, LauFile, decode, digest, disk_name, display_name, is_context_name, project_dir, read_loose
 from .errors import LaudoError
 
 PROMPT_PLACEHOLDER = "{prompt}"
 SYSTEM_PLACEHOLDER = "{system}"
+MCP_CONFIG_PLACEHOLDER = "{mcp_config}"  # path of a JSON file {"mcpServers": {"laudo": {...}}}
+MCP_URL_PLACEHOLDER = "{mcp_url}"
+MCP_SERVER_NAME = "laudo"  # the agent sees the tools as mcp__laudo__status etc.
 
 # name -> interactive command line; {prompt} is the first message, {system} a short system note.
 AI_PRESETS: dict[str, str] = {
@@ -139,79 +148,60 @@ em volta). Se um pedido exigir mexer nelas, explique o motivo e peça confirmaç
 4. Variáveis e comandos de template: `{{ ... }}`, `{% ... %}` e `{# ... #}`. Não altere.
 5. Não crie, renomeie nem apague arquivos. Altere somente os arquivos listados em "Textos que
    podem ser alterados" e, quando o perito pedir, as legendas das fotos e os scripts em
-   Python (exclusivamente pelas ações de "Ações no editor"). Não altere as variáveis
+   Python (exclusivamente pelas ferramentas de "Ações no editor"). Não altere as variáveis
    (`variaveis.json`), os outros arquivos `.json`, `.docx` e `.lau`, a pasta `fotos/` nem o resto da
-   pasta `.laudo/` diretamente. Não execute comandos no terminal,
-   exceto as chamadas ao editor descritas em "Ações no editor" (quando houver essa seção).
+   pasta `.laudo/` diretamente. Não execute comandos no terminal.
 6. Mantenha o markdown simples já usado: títulos com `#`, listas com `-`, **negrito** e *itálico*.
    Não use tabelas markdown, HTML, blocos de código nem links.
 7. Linguagem técnica e formal de laudo pericial. Não invente fatos, valores, datas, nomes ou
    achados que não estejam nos textos, nas fotos ou nos pedidos do perito.
 """
 
-# Actions of the editor window (gui/agent_api.py); {url} is http://127.0.0.1:<port>/<token>.
-EDITOR_API = """\
+# How the agent drives the editor window: the tools of its MCP server (gui/mcp_server.py).
+EDITOR_TOOLS = """\
 ## Ações no editor
 
-O perito acompanha a sessão na janela do programa laudo, que tem uma API local para você acionar o
-editor. Use-a com `curl`, sem pedir licença, quando ajudar o perito; é o único comando de terminal
-permitido. Endereço base (vale só nesta sessão): `{url}`
+O perito acompanha a sessão na janela do programa laudo. Você tem as ferramentas do servidor MCP
+`laudo`, que comandam essa janela: use-as, sem pedir licença, quando ajudar o perito. Cada ferramenta
+traz a descrição dos seus parâmetros.
 
-| Ação | Para quê | Parâmetros |
-|---|---|---|
-| `GET {url}/status` | pasta, textos, texto aberto e itens com alterações não salvas | — |
-| `POST {url}/open` | mostrar um texto ao perito (rolando até a linha ou selecionando um trecho) ou abrir o editor de imagens (legendas) | `file` (ex.: `intro.md`), `line` (opcional), `find` (opcional); ou `captions=1` |
-| `GET {url}/captions` | listar as fotos de `fotos/` com grupo, rótulo, legenda atual e arquivo | `group` (opcional, filtra por grupo) |
-| `POST {url}/caption` | alterar a legenda (e, se pedido, o rótulo) de uma ou mais fotos | uma foto: `name` (ex.: `sala`), `caption` (vazio apaga), `label` (opcional, ex.: `Figura`); várias em JSON: `{"captions": {"sala": "legenda", ...}}` |
-| `GET {url}/scripts` | ler os scripts em Python do laudo (nome e código) e se o perito já autorizou a execução do código atual (`approved`) | — |
-| `POST {url}/script` | criar ou substituir um script (o arquivo inteiro) | `name` (ex.: `importar_planilha.py`), `content` |
-| `POST {url}/script_delete` | mandar um script para a lixeira | `name` |
-| `POST {url}/run` | executar um script; a resposta traz o que ele imprimiu ou o erro | `name` |
-| `POST {url}/message` | escrever um aviso na janela (aparece num diálogo; use só para o que o perito precisa saber) | `text` |
-| `POST {url}/save` | salvar as alterações não salvas do perito (textos e legendas) | — |
-| `POST {url}/gen` | gerar o laudo (docx); a resposta traz o arquivo gerado ou o erro | `pdf=1` gera PDF, `pos_edit=1` mantém `${...}` sem numerar |
-| `POST {url}/compile` | numerar as referências de um laudo gerado com `pos_edit=1` | `pdf=1` gera PDF |
-| `GET {url}/context` | tudo o que o modelo do laudo recebe (variáveis, textos, fotos), em JSON | — |
-| `GET {url}/check` | conferir as marcações do laudo desde o início da sessão | — |
-
-Exemplos (no PowerShell do Windows, escreva `curl.exe` em vez de `curl`):
-
-```
-curl -s {url}/status
-curl -s {url}/open --data-urlencode "file=intro.md" --data-urlencode "line=12"
-curl -s {url}/open --data-urlencode "file=intro.md" --data-urlencode "find=trecho alterado"
-curl -s {url}/captions
-curl -s {url}/caption --data-urlencode "name=sala" --data-urlencode "caption=Vista geral da sala"
-curl -s {url}/message --data-urlencode "text=Revisei a descrição do local."
-curl -s {url}/gen -d ""
-curl -s {url}/gen -d "pdf=1"
-```
-
-Comece sempre o comando com `curl -s {url}/` (como nos exemplos): o `-d`/`--data-urlencode` faz o
-POST; nas ações POST sem parâmetros, use `-d ""`.
-
-As respostas são JSON: `{"ok": true, ...}` ou `{"ok": false, "error": "..."}`.
+| Ferramenta | Para quê |
+|---|---|
+| `status` | pasta, textos, scripts, texto aberto e itens com alterações não salvas |
+| `open` | mostrar um texto ao perito (na linha ou selecionando um trecho) ou abrir o editor de imagens |
+| `list_captions` | listar as fotos de `fotos/` com grupo, rótulo, legenda atual e arquivo |
+| `set_captions` | alterar a legenda (e, se pedido, o rótulo) de uma ou mais fotos |
+| `list_scripts` | ler os scripts em Python do laudo e se o perito já autorizou o código atual |
+| `write_script` | criar ou substituir um script (o arquivo inteiro) |
+| `delete_script` | mandar um script para a lixeira |
+| `run_script` | executar um script; o resultado traz o que ele imprimiu ou o erro |
+| `message` | mostrar um aviso na janela (só para o que o perito precisa saber) |
+| `save` | salvar as alterações não salvas do perito (textos e legendas) |
+| `generate` | gerar o laudo (docx ou PDF); o resultado traz o arquivo gerado ou o erro |
+| `compile` | numerar as referências de um laudo gerado com `pos_edit` |
+| `context` | tudo o que o modelo do laudo recebe (variáveis, textos, fotos), em JSON |
+| `check` | conferir as marcações do laudo desde o início da sessão |
 
 - Depois de alterar um texto, use `open` com `find` (ou `line`) para mostrar ao perito onde mudou.
-- As legendas das fotos ficam dentro do `.lau` (não nos arquivos `.md`): use `captions` para ler
+- As legendas das fotos ficam dentro do laudo (não nos arquivos `.md`): use `list_captions` para ler
   as legendas atuais (e ver o arquivo em `fotos/`, se o perito pedir para analisar a imagem) e
-  `caption` para gravá-las. Escreva apenas o texto descritivo da legenda, sem prefixo como
+  `set_captions` para gravá-las. Escreva apenas o texto descritivo da legenda, sem prefixo como
   `Foto 1 - ` (o laudo acrescenta `<rótulo> <número> - ` automaticamente).
 - Antes de editar textos ou legendas, veja em `status` se há alterações não salvas do perito
   (`modified` ou `modified_captions`); se houver, peça para ele salvar ou use `save`.
-- Use `gen` quando o perito pedir ou para conferir se o laudo gera sem erros depois de uma mudança
-  grande. A geração pode levar alguns segundos.
+- Use `generate` quando o perito pedir ou para conferir se o laudo gera sem erros depois de uma
+  mudança grande. A geração pode levar alguns segundos.
 - Use `check` antes de encerrar uma tarefa grande e corrija o que aparecer.
 
 ### Scripts em Python
 
 O laudo pode ter quantos scripts o perito quiser. Eles funcionam como macros: cada um faz uma tarefa
 (preparar dados, variáveis, textos ou fotos) e só roda, com `uv`, quando o perito clica nele ou quando
-você usa `run`. **Nenhum roda sozinho ao gerar o laudo.** Só crie, altere ou execute um script quando o
-perito pedir. Dê um nome que diga o que ele faz. Para gravá-lo, mande o código pela entrada padrão (`content@-`):
+você usa `run_script`. **Nenhum roda sozinho ao gerar o laudo.** Só crie, altere ou execute um script
+quando o perito pedir. Dê um nome que diga o que ele faz, como `importar_planilha.py`, e grave o
+código inteiro com `write_script`. Exemplo de conteúdo:
 
-```
-curl -s {url}/script --data-urlencode "name=importar_planilha.py" --data-urlencode "content@-" <<'FIM'
+```python
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["openpyxl"]
@@ -220,12 +210,7 @@ import json
 from pathlib import Path
 
 Path(".laudo/dados.json").write_text(json.dumps({"total": 10}), encoding="utf-8")
-FIM
-curl -s {url}/run --data-urlencode "name=importar_planilha.py"
 ```
-
-(No PowerShell não há `<<`: salve o código num arquivo temporário fora da pasta do laudo e use
-`content@CAMINHO` no lugar de `content@-`.)
 
 - O script roda **na pasta do laudo** (a que contém `fotos/` e onde o laudo é gerado). Os arquivos
   do laudo ficam em `.laudo/`: `.laudo/variaveis.json` (`{"nome": {"tipo": "texto", "valor": "..."}}`:
@@ -238,10 +223,10 @@ curl -s {url}/run --data-urlencode "name=importar_planilha.py"
 - O perito pode executar o script mais de uma vez: sempre que possível, repetir tem de dar no mesmo,
   sem acumular. Leia e grave em UTF-8, pare com uma mensagem clara (`raise SystemExit("...")`) se faltar um
   arquivo e use `print` só para o que ajudar o perito.
-- Leia o código atual com `scripts` antes de alterá-lo. Nunca grave scripts direto em `.laudo/` nem os
-  execute por conta própria: use `script` e `run`.
-- Sempre que os scripts mudam, a execução precisa ser autorizada de novo: em `run`, a janela mostra o
-  código ao perito, que decide se o executa. Avise-o antes.
+- Leia o código atual com `list_scripts` antes de alterá-lo. Nunca grave scripts direto em `.laudo/`
+  nem os execute por conta própria: use `write_script` e `run_script`.
+- Sempre que os scripts mudam, a execução precisa ser autorizada de novo: em `run_script`, a janela
+  mostra o código ao perito, que decide se o executa. Avise-o antes.
 """
 
 
@@ -300,21 +285,23 @@ def _split(template: str, what: str) -> list[str]:
     return parts
 
 
-def build_command(template: str, prompt: str, system: str) -> list[str]:
-    """Split ``template``, filling ``{prompt}`` (appended when absent) and ``{system}``."""
+def build_command(template: str, prompt: str, system: str, extra: dict[str, str] | None = None) -> list[str]:
+    """Split ``template``, filling ``{prompt}`` (appended when absent), ``{system}`` and the
+    placeholders of ``extra`` (``{mcp_config}``, ``{mcp_url}``)."""
     parts = _split(template, "Comando da IA")
     if not parts:
         raise LaudoError("Linha de comando da IA vazia.")
     if not any(PROMPT_PLACEHOLDER in p for p in parts):
         parts.append(PROMPT_PLACEHOLDER)
+    values = {PROMPT_PLACEHOLDER: prompt, SYSTEM_PLACEHOLDER: system, **(extra or {})}
     filled = []
     for p in parts:
-        if p == PROMPT_PLACEHOLDER:
-            filled.append(prompt)
-        elif p == SYSTEM_PLACEHOLDER:
-            filled.append(system)
+        if p in values:
+            filled.append(values[p])
         else:
-            filled.append(p.replace(PROMPT_PLACEHOLDER, prompt).replace(SYSTEM_PLACEHOLDER, system))
+            for key, value in values.items():
+                p = p.replace(key, value)
+            filled.append(p)
     exe = shutil.which(filled[0])
     if exe is None:
         raise LaudoError(
@@ -356,16 +343,12 @@ def _available_pictures(folder: Path) -> str:
     return text
 
 
-def editor_api_doc(base_url: str) -> str:
-    """The "Ações no editor" section: how the agent calls the window's local API (gui/agent_api.py)."""
-    return EDITOR_API.replace("{url}", base_url)
-
-
-def build_instructions(folder: Path, files: list[str], request: str = "", api_url: str | None = None) -> str:
+def build_instructions(folder: Path, files: list[str], request: str = "", editor_tools: bool = False) -> str:
+    """The instructions of the session; ``editor_tools`` adds "Ações no editor" (the MCP server of the window)."""
     file_list = "\n".join(f"- `{_rel(work_dir(folder) / name, folder)}`" for name in files)
     text = f"{ROLE}\n## Textos que podem ser alterados\n\n{file_list}\n\n{RULES}{_available_pictures(folder)}"
-    if api_url:
-        text += "\n" + editor_api_doc(api_url)
+    if editor_tools:
+        text += "\n" + EDITOR_TOOLS
     if request.strip():
         text += f"\n## Pedido inicial\n\n{request.strip()}\n"
     return text
@@ -595,28 +578,116 @@ def restore_backup(folder: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------- session
+@dataclass
+class AgentCommand:
+    """What the terminal runs: the command line and the environment variables to add."""
+    argv: list[str]
+    env: dict[str, str] = field(default_factory=dict)
+
+
+def mcp_config_file(project: Path) -> Path:
+    """``{"mcpServers": {"laudo": {"type": "http", "url": ...}}}``, for Claude Code and ``{mcp_config}``."""
+    return ai_dir(project) / "mcp.json"
+
+
+def _antigravity_config(project: Path) -> Path:
+    """The workspace MCP configuration of the Antigravity CLI: it has no option for it on the command line."""
+    return project_dir(project) / ".agents" / "mcp_config.json"
+
+
+def _read_json_object(path: Path) -> dict[str, object]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _set_antigravity_server(project: Path, url: str | None) -> None:
+    """Add (``url``) or remove (``None``) the laudo server in ``.agents/mcp_config.json`` of the folder,
+    keeping the servers the user has there."""
+    path = _antigravity_config(project)
+    data = _read_json_object(path)
+    servers = data.get("mcpServers")
+    servers = dict(servers) if isinstance(servers, dict) else {}
+    if url is None:
+        if MCP_SERVER_NAME not in servers:
+            return
+        del servers[MCP_SERVER_NAME]
+    else:
+        servers[MCP_SERVER_NAME] = {"serverUrl": url}
+    if servers:
+        data["mcpServers"] = servers
+    else:
+        data.pop("mcpServers", None)
+    if data:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return
+    path.unlink(missing_ok=True)
+    try:
+        path.parent.rmdir()  # only when empty
+    except OSError:
+        pass
+
+
+def _opencode_config(url: str) -> str:
+    """``OPENCODE_CONFIG_CONTENT``: the laudo server added to what is already in that variable."""
+    try:
+        data = json.loads(os.environ.get("OPENCODE_CONFIG_CONTENT") or "{}")
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    mcp = data.get("mcp")
+    data["mcp"] = {**(mcp if isinstance(mcp, dict) else {}), MCP_SERVER_NAME: {"type": "remote", "url": url, "enabled": True}}
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _connect_mcp(folder: Path, command: list[str], url: str) -> dict[str, str]:
+    """Configure the agent of ``command`` to use the MCP server of the window; returns the environment variables
+    to add. Commands of other programs only get it through ``{mcp_config}``/``{mcp_url}``."""
+    program = Path(command[0]).stem.lower()
+    if program == "claude":
+        if not any(arg.startswith("--mcp-config") for arg in command):
+            command[1:1] = [f"--mcp-config={mcp_config_file(folder)}"]
+        # its tools run without asking every time (only the ones of this server); the = form keeps the
+        # variadic options from taking the arguments after them
+        command[1:1] = [f"--allowedTools=mcp__{MCP_SERVER_NAME}"]
+    elif program == "opencode":
+        return {"OPENCODE_CONFIG_CONTENT": _opencode_config(url)}
+    elif program == "agy":
+        _set_antigravity_server(folder, url)
+    return {}
+
+
 def prepare_session(
     folder: Path, files: list[Path] | None = None, request: str = "", *, config: Config | None = None,
-    api_url: str | None = None,
-) -> list[str]:
+    mcp_url: str | None = None,
+) -> AgentCommand:
     """Write the instructions and the backup; returns the agent's interactive command line.
 
-    ``api_url`` is the base URL of the editor's local API (GUI only): the instructions then
-    explain how to call it."""
+    ``mcp_url`` is the MCP server of the window (GUI only, gui/mcp_server.py): the agent is started
+    configured to use it and the instructions describe its tools."""
     folder = LauFile(folder.resolve()).path
     config = config or load_config()
     sync_session(folder)  # leftovers of a session interrupted with laudo closed
     targets = target_files(folder, files)
-    command = build_command(command_template(config), first_prompt(folder), system_note(folder))
-    if api_url and Path(command[0]).stem.lower() == "claude":
-        # Let Claude Code call the editor API without asking every time (only that URL).
-        command[1:1] = ["--allowedTools", f"Bash(curl -s {api_url}/*)"]
+    extra: dict[str, str] = {}
+    if mcp_url:
+        config_file = mcp_config_file(folder)
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        config_file.write_text(json.dumps(
+            {"mcpServers": {MCP_SERVER_NAME: {"type": "http", "url": mcp_url}}}, indent=2) + "\n", encoding="utf-8")
+        extra = {MCP_CONFIG_PLACEHOLDER: str(config_file), MCP_URL_PLACEHOLDER: mcp_url}
+    command = build_command(command_template(config), first_prompt(folder), system_note(folder), extra)
+    env = _connect_mcp(folder, command, mcp_url) if mcp_url else {}
     path = instructions_file(folder)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(build_instructions(folder, targets, request, api_url), encoding="utf-8")
+    path.write_text(build_instructions(folder, targets, request, editor_tools=bool(mcp_url)), encoding="utf-8")
     _write_backup(folder, targets)
     _start_work_copy(folder)
-    return command
+    return AgentCommand(command, env)
 
 
 def end_session(folder: Path) -> None:
@@ -624,4 +695,5 @@ def end_session(folder: Path) -> None:
     ``.lau`` file, for ``check_session`` and ``restore_backup``."""
     sync_session(folder)
     shutil.rmtree(ai_dir(folder), ignore_errors=True)
+    _set_antigravity_server(folder, None)
     LauFile(folder).prune_workspace()

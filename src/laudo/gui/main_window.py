@@ -67,7 +67,7 @@ from ..project_files import (
     saved_model_path,
 )
 from ..recent import add_recent, clear_recent, recent_files, remove_recent
-from .agent_api import AgentApi, JsonDict, Reply, flag
+from .mcp_server import JsonDict, McpServer, Reply, flag
 from .ai_panel import AiPanel
 from .compile_dialog import CompileDialog
 from . import theme
@@ -293,10 +293,10 @@ class MainWindow(QMainWindow):
         self._notice: QMessageBox | None = None
         self._busy_actions: list[QAction] = []
         self._project_path: Path | None = None  # folder of the open laudo
-        self.agent_api = AgentApi(self)
+        self.mcp_server = McpServer(self)
         self._init_ui()
         self._apply_editor_font()
-        self._setup_agent_api()
+        self._setup_mcp_tools()
         self._open_path(path)
 
     # ----------------------------------------------------------------- UI
@@ -1500,7 +1500,7 @@ class MainWindow(QMainWindow):
             return
         try:
             scripts.freeze_approval(project)  # what the agent writes has to be approved
-            self.ai_panel.start(project, api_url=self.agent_api.base_url)
+            self.ai_panel.start(project, mcp_url=self.mcp_server.url)
         except LaudoError as e:
             QMessageBox.warning(self, "Agente de IA", str(e))
             return
@@ -1586,24 +1586,58 @@ class MainWindow(QMainWindow):
         self.status_label.setText("Edição da IA desfeita: " + (", ".join(map(display_name, restored)) or "nada mudou"))
 
     # ------------------------------------------------------------ agent API
-    def _setup_agent_api(self) -> None:
-        """Endpoints the AI agent calls (see ai.EDITOR_API for the description it gets)."""
-        api = self.agent_api
-        api.add("status", "GET", self._api_status)
-        api.add("open", "POST", self._api_open)
-        api.add("captions", "GET", self._api_captions)
-        api.add("captions", "POST", self._api_caption)
-        api.add("caption", "POST", self._api_caption)
-        api.add("scripts", "GET", self._api_scripts)
-        api.add("script", "POST", self._api_script)
-        api.add("script_delete", "POST", self._api_script_delete)
-        api.add("run", "POST", self._api_run)
-        api.add("message", "POST", self._api_message)
-        api.add("save", "POST", self._api_save)
-        api.add("gen", "POST", self._api_gen)
-        api.add("compile", "POST", self._api_compile)
-        api.add("context", "GET", self._api_context)
-        api.add("check", "GET", self._api_check)
+    def _setup_mcp_tools(self) -> None:
+        """Tools of the MCP server that the AI agent calls (gui/mcp_server.py)."""
+        api = self.mcp_server
+        text: JsonDict = {"type": "string"}
+        boolean: JsonDict = {"type": "boolean"}
+        script_name: JsonDict = {"type": "string", "description": "nome do script, ex.: importar_planilha.py"}
+        api.add("status", "Pasta do laudo, textos e scripts, texto aberto no editor, itens com alterações não salvas do "
+                "perito (modified, modified_captions) e se o editor está ocupado.", self._api_status)
+        api.add("open", "Mostra um texto ao perito no editor, rolando até a linha ou selecionando um trecho; ou abre o "
+                "editor de imagens (legendas) com captions=true. Use depois de alterar um texto, para mostrar onde mudou.",
+                self._api_open, {
+                    "file": {"type": "string", "description": "texto, ex.: intro.md"},
+                    "line": {"type": "integer", "description": "linha (a partir de 1)"},
+                    "find": {"type": "string", "description": "trecho a selecionar"},
+                    "captions": {"type": "boolean", "description": "abrir o editor de imagens em vez de um texto"},
+                })
+        api.add("list_captions", "Lista as fotos de fotos/ com grupo, rótulo, legenda atual e arquivo da imagem.",
+                self._api_captions, {"group": {"type": "string", "description": "só as fotos deste grupo (subpasta)"}})
+        api.add("set_captions", "Altera a legenda (e, se pedido, o rótulo) de uma foto (name, caption, label) ou de "
+                "várias (captions). Escreva só o texto descritivo, sem prefixo como 'Foto 1 - '.",
+                self._api_caption, {
+                    "name": {"type": "string", "description": "nome da foto, ex.: sala"},
+                    "caption": {"type": "string", "description": "nova legenda (vazio apaga)"},
+                    "label": {"type": "string", "description": "rótulo, ex.: Foto, Figura, Imagem"},
+                    "captions": {
+                        "type": "object",
+                        "description": "várias fotos: {nome: legenda} ou {nome: {caption, label}}",
+                        "additionalProperties": {"anyOf": [
+                            {"type": "string"},
+                            {"type": "object", "properties": {"caption": text, "label": text}},
+                        ]},
+                    },
+                })
+        api.add("list_scripts", "Lê os scripts em Python do laudo (nome e código) e diz se o perito já autorizou a "
+                "execução do código atual (approved).", self._api_scripts)
+        api.add("write_script", "Cria ou substitui um script em Python do laudo (o arquivo inteiro).", self._api_script,
+                {"name": script_name, "content": {"type": "string", "description": "o código inteiro"}},
+                ["name", "content"])
+        api.add("delete_script", "Manda um script para a lixeira.", self._api_script_delete, {"name": script_name}, ["name"])
+        api.add("run_script", "Executa um script (a janela pede a autorização do perito quando o código mudou); devolve o "
+                "que ele imprimiu ou o erro.", self._api_run, {"name": script_name}, ["name"])
+        api.add("message", "Mostra um aviso ao perito num diálogo da janela; use só para o que ele precisa saber.",
+                self._api_message, {"text": text}, ["text"])
+        api.add("save", "Salva as alterações não salvas do perito (textos, scripts e legendas).", self._api_save)
+        api.add("generate", "Gera o laudo (docx, ou PDF com pdf=true); devolve o arquivo gerado ou o erro.", self._api_gen, {
+            "pdf": boolean,
+            "pos_edit": {"type": "boolean", "description": "mantém as referências ${...} sem numerar, para compile depois"},
+        })
+        api.add("compile", "Numera as referências de um laudo gerado com pos_edit=true.", self._api_compile, {"pdf": boolean})
+        api.add("context", "Tudo o que o modelo do laudo recebe (variáveis, textos, fotos), em JSON.", self._api_context)
+        api.add("check", "Confere as marcações do laudo (seções, imagens, tabelas, referências, variáveis) desde o início "
+                "da sessão e lista o que mudou.", self._api_check)
 
     def _api_project(self) -> Path:
         project = self._project_path
@@ -1830,7 +1864,7 @@ class MainWindow(QMainWindow):
                 self._end_ai_session(self.ai_panel.project)
         if self._image_editor is not None:
             self._image_editor.close()
-        self.agent_api.stop()
+        self.mcp_server.stop()
         self.editor.close_project()
         super().closeEvent(event)
 

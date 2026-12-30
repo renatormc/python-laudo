@@ -398,25 +398,32 @@ No topo do painel ficam a escolha do agente (a escolha é lembrada) e o botão *
 
 Ao fechar o laudo com o agente aberto, ele pergunta antes de encerrá-lo.
 
-**O agente também comanda o editor.** Nas instruções da sessão, ele recebe o endereço de uma API local da janela do laudo (só acessível neste computador e protegida por uma senha que muda a cada sessão) e a chama com `curl`. Assim, ele pode:
+**O agente também comanda o editor.** A janela do laudo tem um servidor MCP (Model Context Protocol), só acessível neste computador e protegido por uma senha que muda a cada sessão, e o agente já é iniciado configurado para usá-lo: as ações abaixo aparecem para ele como ferramentas do servidor `laudo`. Assim, ele pode:
 
-| Ação | O que faz |
+| Ferramenta | O que faz |
 |---|---|
 | `status` | vê quais textos existem, qual está aberto e o que tem alterações não salvas (textos e legendas) |
-| `open` | abre um texto no editor (rolando até uma linha ou selecionando um trecho) ou abre o editor de imagens (`captions=1`) |
-| `captions` | lista as fotos de `fotos/` com grupo, rótulo, legenda atual e arquivo |
-| `caption` | altera a legenda (e, se pedido, o rótulo) de uma ou mais fotos |
-| `scripts` | lê os [scripts](#scripts) em Python do laudo |
-| `script`, `script_delete` | cria ou altera um script; manda um script para a lixeira |
-| `run` | executa um script e vê o que ele escreveu ou o erro |
+| `open` | abre um texto no editor (rolando até uma linha ou selecionando um trecho) ou abre o editor de imagens |
+| `list_captions` | lista as fotos de `fotos/` com grupo, rótulo, legenda atual e arquivo |
+| `set_captions` | altera a legenda (e, se pedido, o rótulo) de uma ou mais fotos |
+| `list_scripts` | lê os [scripts](#scripts) em Python do laudo |
+| `write_script`, `delete_script` | cria ou altera um script; manda um script para a lixeira |
+| `run_script` | executa um script e vê o que ele escreveu ou o erro |
 | `message` | mostra um aviso numa janela |
 | `save` | salva as alterações não salvas (textos e legendas) |
-| `gen` | gera o laudo (docx, PDF ou com pós-edição) e vê se deu erro |
+| `generate` | gera o laudo (docx, PDF ou com pós-edição) e vê se deu erro |
 | `compile` | numera as referências de um laudo gerado com pós-edição, sem perguntar nada: lê o `laudo.docx` e cria o `laudo-final.docx` (ou `.pdf`) |
 | `context` | vê tudo o que o modelo recebe (variáveis, textos, fotos) |
 | `check` | confere as marcações do laudo desde o início da sessão |
 
-Basta pedir, por exemplo: "gere o laudo em PDF", "me mostre onde você alterou", "padronize as legendas das fotos" ou "veja as fotos e escreva as legendas". Também dá para pedir um script: "crie um script que leia a planilha aparelhos.xlsx e monte a variável aparelhos". No Claude Code e no Antigravity essas chamadas já vêm autorizadas; o opencode pode pedir sua permissão para rodar o `curl`. Erros da geração pedida pelo agente aparecem no painel de resultados, sem janela de erro. A API existe só enquanto a janela do laudo está aberta.
+Basta pedir, por exemplo: "gere o laudo em PDF", "me mostre onde você alterou", "padronize as legendas das fotos" ou "veja as fotos e escreva as legendas". Também dá para pedir um script: "crie um script que leia a planilha aparelhos.xlsx e monte a variável aparelhos". Erros da geração pedida pelo agente voltam para ele, sem janela de erro. O servidor existe só enquanto a janela do laudo está aberta.
+
+Como cada agente recebe o servidor:
+
+- **Claude Code**: pela opção `--mcp-config`, com as ferramentas do `laudo` já autorizadas (as suas outras configurações de MCP continuam valendo);
+- **opencode**: pela variável de ambiente `OPENCODE_CONFIG_CONTENT`, somada à sua configuração; ele pode pedir sua permissão para usar as ferramentas;
+- **Antigravity CLI**: pelo arquivo `.agents/mcp_config.json` na pasta do laudo, criado ao iniciar o agente e apagado ao encerrá-lo (os outros servidores que você tiver nesse arquivo são mantidos);
+- **comando personalizado** (`ai_command`): escreva `{mcp_config}` onde o programa espera o caminho de um arquivo `{"mcpServers": {"laudo": {"type": "http", "url": ...}}}`, ou `{mcp_url}` para o endereço do servidor.
 
 **O que a IA programa só roda com a sua autorização.** Enquanto o agente está aberto, sempre que os scripts mudam, a janela mostra o código, em **Mostrar detalhes**, e pede autorização antes de executar.
 
@@ -441,7 +448,7 @@ O arquivo também traz a lista das fotos e dos grupos que existem (para a IA cit
 Em **Configurações → Preferências…**:
 
 - **Ferramenta de IA** (`ai_tool`): a ferramenta padrão.
-- **Comando da IA** (`ai_command`): linha de comando completa, para usar outra ferramenta ou outras opções. `{prompt}` marca onde entra a mensagem inicial (sem ele, ela vai no final) e `{system}`, um lembrete curto das regras.
+- **Comando da IA** (`ai_command`): linha de comando completa, para usar outra ferramenta ou outras opções. `{prompt}` marca onde entra a mensagem inicial (sem ele, ela vai no final), `{system}`, um lembrete curto das regras, e `{mcp_config}`/`{mcp_url}`, o servidor MCP da janela (veja acima).
 
 Confira sempre o texto editado pela IA antes de gerar o laudo.
 
@@ -582,7 +589,7 @@ As configurações valem para todos os projetos e ficam no arquivo `~/.config/la
 | `templates_folder` | (vazio) | **Pasta de modelos**: pasta com uma subpasta ou um `.lau` por modelo (veja [Modelos compartilhados](#modelos-compartilhados)) |
 | `output_name` | `laudo` | **Nome do arquivo gerado**, sem extensão (`.docx` ou `.pdf` é acrescentado). `{pasta}` é trocado pelo nome da pasta do laudo; `{arquivo}` tem o mesmo efeito |
 | `ai_tool` | `claude` | **Ferramenta de IA** usada em [Edição com IA](#edição-com-ia): `claude`, `opencode` ou `antigravity` |
-| `ai_command` | (vazio) | **Comando da IA**: linha de comando completa da sessão, com `{prompt}` (mensagem inicial) e `{system}` (lembrete das regras). Quando preenchido, é usado no lugar de `ai_tool` |
+| `ai_command` | (vazio) | **Comando da IA**: linha de comando completa da sessão, com `{prompt}` (mensagem inicial), `{system}` (lembrete das regras) e, opcionalmente, `{mcp_config}`/`{mcp_url}` (servidor MCP da janela). Quando preenchido, é usado no lugar de `ai_tool` |
 | `editor_font` | (vazio) | **Fonte do editor** de textos (`.md`), por exemplo `Cascadia Code` ou `Georgia`. Vazio usa a fonte monoespaçada padrão do sistema |
 | `editor_font_size` | `0` | **Tamanho da fonte do editor** em pontos (`6` a `72`). `0` usa o tamanho padrão do sistema |
 

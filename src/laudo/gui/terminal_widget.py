@@ -68,8 +68,8 @@ class _Pty(Protocol):
     def terminate(self, force: bool = ...) -> bool: ...
 
 
-def _spawn(argv: list[str], cwd: Path, rows: int, cols: int) -> _Pty:
-    env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
+def _spawn(argv: list[str], cwd: Path, rows: int, cols: int, extra_env: dict[str, str] | None = None) -> _Pty:
+    env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor", **(extra_env or {})}
     if sys.platform == "win32":
         from winpty import PtyProcess  # type: ignore[import-untyped]
 
@@ -177,14 +177,15 @@ class TerminalWidget(QWidget):
         self._message = ""
 
     # ------------------------------------------------------------ process
-    def start(self, argv: list[str], cwd: Path) -> None:
-        """Run ``argv`` (raises OSError/FileNotFoundError when it cannot start)."""
+    def start(self, argv: list[str], cwd: Path, env: dict[str, str] | None = None) -> None:
+        """Run ``argv``, with the variables of ``env`` added to the environment (raises
+        OSError/FileNotFoundError when it cannot start)."""
         self.stop()
         self._message = ""
         self.vt.reset()
         self._filter = _EscapeFilter()
         self._recompute_size(force=True)
-        pty = _spawn(argv, cwd, self._rows, self._cols)
+        pty = _spawn(argv, cwd, self._rows, self._cols, env)
         reader = _Reader()
         reader.output.connect(self._on_output)
         reader.finished.connect(self._on_finished)

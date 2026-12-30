@@ -60,7 +60,7 @@ def test_look_of_the_system_is_kept(qapp, tmp_path: Path) -> None:
         assert heading() != light_heading
         assert not window.editor.is_dirty()  # coloring again is not an edit
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()
         qapp.setPalette(before)
 

@@ -331,7 +331,7 @@ def test_window_opens_the_documents_of_the_folder(tmp_path: Path, qapp, monkeypa
         assert opened == [folder / ".laudo/tabelas.docx", folder / ".laudo/template.docx"] and all(p.is_file() for p in opened)
         assert not (folder / "template.docx").exists()
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()
 
 
@@ -405,7 +405,7 @@ def test_window_opens_laudos(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPat
         window._open_path(tmp_path / "ruim.lau")
         assert "ruim.lau" in errors.pop() and window._project_path == old and not (tmp_path / "ruim").exists()
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()
 
 
@@ -509,7 +509,7 @@ def test_gui_import_template(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPat
             assert path is not None and Document(str(path)).paragraphs[0].text == expected
         assert answers == []
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()
 
 
@@ -550,7 +550,7 @@ def test_gui_open_recent(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) 
         window.recent_menu.actions()[-1].trigger()
         assert recent_files() == []
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()
 
 
@@ -606,7 +606,7 @@ def test_gui_close_laudo_and_welcome_recent(tmp_path: Path, qapp, monkeypatch: p
         window._clear_recent()
         assert names() == [] and window.recent_box.isHidden()
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()
 
 
@@ -633,7 +633,7 @@ def test_gui_close_laudo_asks_about_captions(tmp_path: Path, qapp, monkeypatch: 
         assert calls == ["save", "close"] and window._project_path is None
     finally:
         window._image_editor = None
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()
 
 
@@ -676,7 +676,7 @@ def test_gui_edit_template_offers_to_add_a_missing_one(tmp_path: Path, qapp, mon
         try:
             window._on_edit_template()
         finally:
-            window.agent_api.stop()
+            window.mcp_server.stop()
             window.close()
         return store
 
@@ -726,7 +726,7 @@ def test_gui_offers_a_laudo_inside_the_current_folder(tmp_path: Path, qapp, monk
         try:
             return window._project_path, window.editor.text_names() if window._project_path else []
         finally:
-            window.agent_api.stop()
+            window.mcp_server.stop()
             window.close()
 
     assert start() == (None, []) and "em uma subpasta?" in asked[-1]
@@ -772,7 +772,7 @@ def test_gui_new_from_model(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatc
         window.new_model_action.trigger()
         assert window._project_path == tmp_path / "novo" and not errors
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()
 
 
@@ -813,7 +813,7 @@ def test_gui_save_first_model(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPa
         assert offered[-1] == ["local"] and "lixeira" in boxes[-1].text() and boxes[-1].checkBox() is not None
         assert [p.name for p in models.iterdir()] == ["local.lau"]
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()
 
 
@@ -831,7 +831,7 @@ def test_gui_open_folder(tmp_path: Path, qapp, monkeypatch: pytest.MonkeyPatch) 
         window.open_folder_action.trigger()
         assert opened == [store.folder]
     finally:
-        window.agent_api.stop()
+        window.mcp_server.stop()
         window.close()
 
 

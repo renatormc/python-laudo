@@ -72,9 +72,9 @@ class AiPanel(QWidget):
     def project(self) -> Path | None:
         return self._project
 
-    def start(self, project: Path, api_url: str | None = None) -> bool:
-        """Write the instructions and the backup and start the agent in the terminal;
-        ``api_url`` is the editor API the instructions describe (gui/agent_api.py)."""
+    def start(self, project: Path, mcp_url: str | None = None) -> bool:
+        """Write the instructions and the backup and start the agent in the terminal, configured to use
+        the MCP server of the window at ``mcp_url`` (gui/mcp_server.py)."""
         config = load_config()
         tool = self.tool_combo.currentData()
         if tool and tool != _CUSTOM:
@@ -84,8 +84,8 @@ class AiPanel(QWidget):
                 except Exception:  # noqa: BLE001 - not being able to remember it is not an error
                     pass
             config = replace(config, ai_tool=tool, ai_command="")
-        command = prepare_session(project, config=config, api_url=api_url)
-        self.terminal.start(command, project_dir(project.resolve()))
+        command = prepare_session(project, config=config, mcp_url=mcp_url)
+        self.terminal.start(command.argv, project_dir(project.resolve()), command.env)
         self._project = project
         self.tool_combo.setEnabled(False)
         self.start_button.setText("Encerrar")
